@@ -17,7 +17,8 @@ import { UserSettingsButton } from '../settings/UserSettings';
 import { MessageTray } from '../messages/Messages';
 import { sourceOf } from '@/sources/registry';
 import { WorkspaceMenu } from '../workspaces/WorkspaceMenu';
-import { getEngine } from '../workspace/engineRef';
+import { toggleMeasure } from '../workspace/engineRef';
+import { useWindowUi } from '../workspace/window';
 
 export function AppBar() {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -27,6 +28,7 @@ export function AppBar() {
   const theme = usePrefs((s) => s.theme);
   const setTheme = usePrefs((s) => s.setTheme);
   const ui = useUi();
+  const measuring = useWindowUi((w) => w.measuring);
 
   const nextTheme = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
   const ThemeIcon = theme === 'system' ? Monitor : theme === 'light' ? Sun : Moon;
@@ -118,20 +120,10 @@ export function AppBar() {
         </IconButton>
       </div>
       <IconButton
-        label={ui.measuring ? 'Clear measurement (M)' : 'Measure: click two points (M)'}
-        active={ui.measuring}
+        label={measuring ? 'Clear measurement (M)' : 'Measure: click two points (M)'}
+        active={measuring}
         disabled={!meta}
-        onClick={() => {
-          const e = getEngine();
-          if (!e) return;
-          if (ui.measuring) {
-            e.clearMeasure();
-            ui.set({ measuring: false });
-          } else {
-            e.startMeasure();
-            ui.set({ measuring: true });
-          }
-        }}
+        onClick={() => toggleMeasure()}
       >
         <Ruler className="size-[1rem]" />
       </IconButton>

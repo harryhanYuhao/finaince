@@ -21,7 +21,7 @@
 Indicator registry (SMA/EMA/Bollinger/RSI/MACD/ATR…) computed in `core` and rendered as KLineChart indicator panes. Built-in KLineChart indicators are offered only after their formulas are checked and documented. Also: Heikin-Ashi, LOWESS, return-distribution and drawdown panels (a general chart library such as ECharts, lazy-loaded), data-table view, more adapters (JSON API, Parquet).
 
 ### Stage 3 — Annotations and compositions
-Drawing tools from KLineChart overlays (segment, ray, horizontal/vertical lines, price channel, Fibonacci, text, notes) plus our own via `registerOverlay`, with our own toolbar, magnet snapping and a stored style per tool. Saved in data coordinates in `ChartSpec.annotations`. Compare mode (several datasets on a percent scale, drawn by a custom indicator). Multi-chart layouts (2×1, 2×2) with synced crosshair and time.
+Drawing tools from KLineChart overlays (segment, ray, horizontal/vertical lines, price channel, Fibonacci, text, notes) plus our own via `registerOverlay`, with our own toolbar, magnet snapping and a stored style per tool. Saved in data coordinates in `ChartSpec.annotations`. Compare mode (several datasets on a percent scale, drawn by a custom indicator). Multi-chart layouts (2×1, 2×2) with synced crosshair and time. Detailed in [09](09-windows-panes-series.md), with its own build order (§11).
 
 ### Stage 4 — Reports and integration
 Multi-page PDF report builder (charts + stats + notes), live feed from the data program (WebSocket adapter that appends bars), custom statistic formulas (a sandboxed expression language, not arbitrary JS).

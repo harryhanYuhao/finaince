@@ -3,12 +3,12 @@
 
 import { dispose, init, type Chart, type DataLoader, type KLineData, type Period } from 'klinecharts';
 import { BarFlag, type DatasetMeta, type TimeRange } from '@/core/model/types';
-import { derivationKey, type ChartSpec, type DerivationSpec } from '@/core/model/spec';
+import { derivationKey, type ChartView, type DerivationSpec } from '@/core/model/spec';
 import { intervalMs } from '@/core/time/interval';
 import { CANDLE_MIN_READABLE_PX, LINE_MIN_SLOT_PX, MAX_BAR_SPACE_PX } from '@/pipeline/resolve';
 import type { RenderPage } from '@/pipeline/derive';
 import { dataWorker } from '@/workers/client';
-import { hoverBus, type HoverBar } from '../events';
+import type { HoverBar } from '../events';
 import { formatBarTime, zoneFor } from '../format';
 import type { ChartTheme } from '../theme';
 import { FX_GAP, FX_LINE, FX_MEASURE, INDEXED_100, registerKlcExtensions, type FxLineExtend } from './register';
@@ -22,7 +22,7 @@ const OLDER_PAGE = 5_000;
 const RIGHT_OFFSET_PX = 24;
 
 export interface EngineInput {
-  spec: ChartSpec;
+  spec: ChartView;
   meta: DatasetMeta;
   theme: ChartTheme;
   dspec: DerivationSpec;
@@ -38,6 +38,8 @@ export interface EngineCallbacks {
   onOverflow: (info: { shown: number; total: number } | null) => void;
   onError: (message: string) => void;
   onLastBar: (bar: HoverBar | null) => void;
+  /** The bar under the crosshair, or null when it leaves the chart. Fires on every mouse move. */
+  onHover: (bar: HoverBar | null) => void;
 }
 
 function toKLineData(p: RenderPage): KLineData[] {
@@ -119,10 +121,10 @@ export class KlcEngine {
       const c = data as { kLineData?: KLineData; dataIndex?: number };
       const k = c.kLineData;
       if (!k) {
-        hoverBus.emit(null);
+        this.cb.onHover(null);
         return;
       }
-      hoverBus.emit(this.toHover(chart.getDataList(), c.dataIndex ?? -1, k));
+      this.cb.onHover(this.toHover(chart.getDataList(), c.dataIndex ?? -1, k));
     });
     chart.subscribeAction('onVisibleRangeChange', () => this.scheduleVisibleRange());
     el.addEventListener('mouseleave', this.onMouseLeave);
@@ -140,7 +142,7 @@ export class KlcEngine {
     this.el = null;
   }
 
-  private onMouseLeave = () => hoverBus.emit(null);
+  private onMouseLeave = () => this.cb.onHover(null);
 
   private toHover(list: KLineData[], index: number, k: KLineData): HoverBar {
     const prev = index > 0 ? list[index - 1] : null;
@@ -296,7 +298,7 @@ export class KlcEngine {
     }
   }
 
-  private applyVolume(spec: ChartSpec, meta: DatasetMeta): void {
+  private applyVolume(spec: ChartView, meta: DatasetMeta): void {
     const chart = this.chart!;
     const mode = meta.volumeKind === 'none' ? 'off' : spec.volume;
     if (mode === this.applied.volume) return;
@@ -313,7 +315,7 @@ export class KlcEngine {
     chart.overrideYAxis({ paneId: VOL_PANE, name: mode === 'log' ? 'logarithm' : 'normal' });
   }
 
-  private applyLineIndicator(spec: ChartSpec, theme: ChartTheme): void {
+  private applyLineIndicator(spec: ChartView, theme: ChartTheme): void {
     const chart = this.chart!;
     const smoothing = spec.line.smoothing.method !== 'none';
     const rawStyle = spec.chartType === 'line' && (spec.line.style === 'step' || spec.line.style === 'baseline') ? spec.line.style : 'none';

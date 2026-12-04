@@ -3,10 +3,11 @@
 // Workspace lifecycle (design/08 §1): open, create, duplicate, delete, export/import, autosave.
 
 import { create } from 'zustand';
-import { DEFAULT_SPEC, type ChartSpec } from '@/core/model/spec';
+import { anchorOf, newWindow, priceSeriesOf, type WindowSpec } from '@/core/model/spec';
 import {
   HANDOFF_KEY,
   decodeHandoff,
+  docData,
   newId,
   newWorkspace,
   parseWorkspace,
@@ -17,7 +18,9 @@ import {
 } from '@/core/model/workspace';
 import { deleteWorkspace as dbDelete, getWorkspace, listWorkspaces, putWorkspace } from '@/platform/workspaceStore';
 import { downloadText } from '@/platform/export';
-import { useWorkspace, LEGACY_WORKSPACE_KEY, type OpenWorkspace } from '@/state/workspace';
+import { updateAnchor, useWorkspace, LEGACY_WORKSPACE_KEY, type OpenWorkspace } from '@/state/workspace';
+import { activeWindowId, dropHoverBus, useWindows } from '@/state/windows';
+import { cancelMeasure } from '../workspace/engineRef';
 import { useDatasets } from '@/state/datasets';
 import { useUi } from '@/state/ui';
 import { notify } from '@/state/messages';
@@ -39,18 +42,20 @@ export async function refreshList(): Promise<void> {
 
 /** The open workspace as a document. */
 export function currentDoc(now = Date.now()): WorkspaceDoc | null {
-  const { current, spec } = useWorkspace.getState();
+  const { current, content } = useWorkspace.getState();
   if (!current) return null;
+  const active = activeWindowId();
   return {
     format: 'finaince.workspace',
-    version: 1,
+    version: 2,
     id: current.id,
     name: current.name,
     createdAt: current.createdAt,
     updatedAt: now,
-    layout: { kind: 'single' },
-    charts: [{ id: current.chartId, spec }],
-    activeChartId: current.chartId,
+    layout: content.layout,
+    windows: content.windows,
+    activeWindowId: content.windows.some((w) => w.id === active) ? active : content.windows[0].id,
+    links: content.links,
   };
 }
 
@@ -64,7 +69,7 @@ async function saveNow(): Promise<void> {
   const doc = currentDoc();
   const ws = useWorkspace.getState();
   // Empty new workspaces are not saved, so "New" doesn't litter the list.
-  if (!doc || (!ws.current?.saved && !ws.spec.data)) return;
+  if (!doc || (!ws.current?.saved && docData(doc).length === 0)) return;
   try {
     await putWorkspace(doc);
     if (!ws.current?.saved) useWorkspace.getState().setCurrent({ saved: true });
@@ -79,7 +84,7 @@ function startAutosave(): void {
   if (autosaveStarted) return;
   autosaveStarted = true;
   useWorkspace.subscribe((s, prev) => {
-    if (s.spec === prev.spec && s.current?.name === prev.current?.name && s.current?.id === prev.current?.id) return;
+    if (s.content === prev.content && s.current?.name === prev.current?.name && s.current?.id === prev.current?.id) return;
     if (!s.current) return;
     // Rebinding a dataset is not a change worth saving on its own, but saving is harmless.
     if (timer) clearTimeout(timer);
@@ -104,16 +109,22 @@ async function flush(): Promise<void> {
 // ------------------------------------------------------------------------------- open/create
 
 function identity(doc: WorkspaceDoc, saved: boolean): OpenWorkspace {
-  return { id: doc.id, name: doc.name, createdAt: doc.createdAt, chartId: doc.activeChartId, saved };
+  return { id: doc.id, name: doc.name, createdAt: doc.createdAt, saved };
 }
 
 export async function openDoc(doc: WorkspaceDoc, saved = true): Promise<void> {
   await flush();
-  const chart = doc.charts.find((c) => c.id === doc.activeChartId) ?? doc.charts[0];
-  useUi.getState().set({ dataProblem: null, settingsOpen: false, visibleRange: null, stats: null, overflow: null, lastBar: null });
-  useWorkspace.getState().open(identity(doc, saved), chart.spec);
+  const win = doc.windows.find((w) => w.id === doc.activeWindowId) ?? doc.windows[0];
+  useUi.getState().set({ dataProblem: null, settingsOpen: false });
+  // The previous workspace's window state goes; the chart window remounts under the new id.
+  const windows = useWindows.getState();
+  cancelMeasure(windows.activeId);
+  windows.remove(windows.activeId);
+  if (windows.activeId !== win.id) dropHoverBus(windows.activeId);
+  windows.setActive(win.id);
+  useWorkspace.getState().open(identity(doc, saved), { layout: doc.layout, windows: doc.windows, links: doc.links });
   if (saved) localStorage.setItem(LAST_KEY, doc.id);
-  await resolveData(chart.spec.data);
+  await resolveData(anchorOf(win)?.data ?? null);
 }
 
 export async function openWorkspace(id: string): Promise<void> {
@@ -127,8 +138,8 @@ export async function openWorkspace(id: string): Promise<void> {
 }
 
 /** A new, empty workspace (saved once it has data). */
-export async function createWorkspace(spec: ChartSpec = DEFAULT_SPEC, name?: string): Promise<void> {
-  await openDoc(newWorkspace(name, { ...spec, datasetId: null }), false);
+export async function createWorkspace(window: WindowSpec = newWindow(), name?: string): Promise<void> {
+  await openDoc(newWorkspace(name, window), false);
 }
 
 export async function duplicateWorkspace(): Promise<void> {
@@ -164,9 +175,10 @@ export async function removeWorkspace(id: string): Promise<void> {
 export function exportWorkspace(): void {
   const doc = currentDoc();
   if (!doc) return;
-  const local = doc.charts.some((c) => c.spec.data?.kind === 'local');
+  const local = docData(doc).some((r) => r.kind === 'local');
   // Bindings are device-specific; the data reference is what travels.
-  const portable = { ...doc, charts: doc.charts.map((c) => ({ ...c, spec: { ...c.spec, datasetId: null } })) };
+  const portable = structuredClone(doc);
+  for (const w of portable.windows) for (const s of priceSeriesOf(w)) s.datasetId = null;
   downloadText(JSON.stringify(portable, null, 2), `${doc.name}.finaince.json`, 'application/json');
   if (local) notify('info', 'Exported the workspace. Charts from your own files will ask for those files when opened on another device.');
 }
@@ -198,11 +210,11 @@ export async function importWorkspaceFile(file: File): Promise<void> {
 
 /** Open data handed over by another page (design/08 §1.4). */
 async function applyHandoff(h: Handoff): Promise<void> {
-  const existing = (await listWorkspaces()).find((d) => d.charts.some((c) => sameData(c.spec.data, h.data)));
+  const existing = (await listWorkspaces()).find((d) => docData(d).some((r) => sameData(r, h.data)));
   if (existing) {
     await openDoc(existing);
   } else {
-    await createWorkspace(DEFAULT_SPEC, h.name);
+    await createWorkspace(undefined, h.name);
     const err =
       h.data.kind === 'sample'
         ? await loadSample({ quiet: true })
@@ -211,9 +223,9 @@ async function applyHandoff(h: Handoff): Promise<void> {
           : await resolveData(h.data);
     if (err) useUi.getState().set({ dataProblem: { ref: h.data, message: err } });
   }
-  useWorkspace.getState().update((s) => {
-    if (h.chartType) s.chartType = h.chartType;
-    if (h.range) s.timeFrame = { preset: h.range };
+  updateAnchor((s, w) => {
+    if (h.chartType) s.display = h.chartType;
+    if (h.range) w.timeFrame = { preset: h.range };
   });
 }
 
@@ -254,13 +266,13 @@ async function enter(): Promise<void> {
       if (r.ok) {
         const doc = r.doc;
         // Old specs had no data reference; recover it from the dataset they showed.
-        const spec = doc.charts[0].spec;
-        const meta = spec.datasetId ? useDatasets.getState().metas[spec.datasetId] : undefined;
-        if (meta && !spec.data) {
-          doc.charts[0].spec = { ...spec, data: refFromOrigin(meta.origin, meta.id) };
+        const anchor = anchorOf(doc.windows[0]);
+        const meta = anchor?.datasetId ? useDatasets.getState().metas[anchor.datasetId] : undefined;
+        if (anchor && meta && !anchor.data) {
+          anchor.data = refFromOrigin(meta.origin, meta.id);
           doc.name = `${meta.symbol} chart`;
         }
-        if (doc.charts[0].spec.data) {
+        if (anchor?.data) {
           await putWorkspace(doc);
           void refreshList();
           return openDoc(doc);

@@ -10,7 +10,7 @@ import { intervalLongLabel } from '@/core/time/interval';
 import { useDatasets } from '@/state/datasets';
 import { useUi } from '@/state/ui';
 import { notify, useMessages } from '@/state/messages';
-import { useWorkspace } from '@/state/workspace';
+import { activeAnchor, bindAnchor, updateAnchor, useWorkspace } from '@/state/workspace';
 import { dataWorker } from '@/workers/client';
 import type { IngestRequest } from '@/workers/api';
 
@@ -52,15 +52,12 @@ export function showDataset(meta: DatasetMeta, mode: 'replace' | 'bind'): void {
   useUi.getState().set({ dataProblem: null });
   const ws = useWorkspace.getState();
   if (mode === 'bind') {
-    ws.bind(meta.id);
+    bindAnchor(meta.id);
   } else {
     const ref = refFromOrigin(meta.origin, meta.id);
-    ws.update((s) => {
+    updateAnchor((s, w) => {
       // New data starts at its own interval; the same data again (a re-loaded file) keeps settings.
-      if (!sameData(s.data, ref)) {
-        s.candle.interval = 'base';
-        if (s.line.step !== 'auto') s.line.step = 'base';
-      }
+      if (!sameData(s.data, ref) && w.interval !== 'auto') w.interval = 'base';
       s.datasetId = meta.id;
       s.data = ref;
     });
@@ -94,11 +91,11 @@ async function runIngest(req: IngestRequest, { quiet = false, mode = 'replace' }
       return null;
     }
     if (res.kind === 'mapping') {
-      useDatasets.getState().setStatus(useWorkspace.getState().spec.datasetId ? 'ready' : 'idle');
+      useDatasets.getState().setStatus(activeAnchor()?.datasetId ? 'ready' : 'idle');
       ui.set({ pendingMapping: { bytes: req.bytes, fileName: req.fileName, preview: res.preview } });
       return null;
     }
-    useDatasets.getState().setStatus(useWorkspace.getState().spec.datasetId ? 'ready' : 'error', res.message);
+    useDatasets.getState().setStatus(activeAnchor()?.datasetId ? 'ready' : 'error', res.message);
     notify('error', `Couldn't load ${req.fileName}: ${res.message}`);
     return res.message;
   } catch (e) {
@@ -192,11 +189,11 @@ export async function switchDataset(id: string): Promise<void> {
 export async function removeDataset(id: string): Promise<void> {
   await dataWorker().remove(id);
   useDatasets.getState().removeMeta(id);
-  const ws = useWorkspace.getState();
-  if (ws.spec.datasetId === id) {
+  const anchor = activeAnchor();
+  if (anchor?.datasetId === id) {
     // The open chart loses its data; it asks for the file again (design/08 §1.1).
-    ws.bind(null);
-    useUi.getState().set({ dataProblem: { ref: ws.spec.data, message: 'The data was removed from this device.' } });
+    bindAnchor(null);
+    useUi.getState().set({ dataProblem: { ref: anchor.data, message: 'The data was removed from this device.' } });
     useDatasets.getState().setStatus('idle');
   }
 }
@@ -208,7 +205,7 @@ export async function removeDataset(id: string): Promise<void> {
 export async function resolveData(ref: DataRef | null): Promise<string | null> {
   const ui = useUi.getState();
   if (!ref) {
-    useWorkspace.getState().bind(null);
+    bindAnchor(null);
     useDatasets.getState().setStatus('idle');
     return null;
   }
@@ -232,7 +229,7 @@ export async function resolveData(ref: DataRef | null): Promise<string | null> {
       break;
   }
   if (error) {
-    useWorkspace.getState().bind(null);
+    bindAnchor(null);
     useDatasets.getState().setStatus('idle');
     ui.set({ dataProblem: { ref, message: error } });
   }

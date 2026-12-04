@@ -5,11 +5,11 @@ import { BarFlag } from '@/core/model/types';
 import { checkTarget, intervalShortLabel } from '@/core/time/interval';
 import { SMOOTHERS, smoothingLabel } from '@/core/transforms/smoothing';
 import { PRICE_SOURCE_LABEL } from '@/core/transforms/priceSource';
-import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { formatBarTime, formatPct, formatPrice, formatVolume } from '@/render/format';
 import { Chip, cx } from '@/components/ui';
-import { useActiveMeta, useHover } from '../workspace/hooks';
+import { useActiveMeta } from '../workspace/hooks';
+import { useChartView, useWindowHover, useWindowUi } from '../workspace/window';
 import { useDerivation } from '../workspace/useDerivation';
 
 function V({ k, v, className }: { k: string; v: string; className?: string }) {
@@ -26,19 +26,20 @@ function V({ k, v, className }: { k: string; v: string; className?: string }) {
  */
 export function Legend() {
   const meta = useActiveMeta();
-  const spec = useWorkspace((s) => s.spec);
-  const ui = useUi();
-  const hover = useHover();
+  const spec = useChartView();
+  const setUi = useUi((s) => s.set);
+  const lastBar = useWindowUi((w) => w.lastBar);
+  const hover = useWindowHover();
   const dspec = useDerivation();
-  if (!meta || !dspec) return null;
+  if (!meta || !dspec || !spec) return null;
 
-  const bar = hover ?? ui.lastBar;
+  const bar = hover ?? lastBar;
   const isLine = spec.chartType === 'line';
   const validity = checkTarget(meta.baseInterval, dspec.interval);
   const approx = validity.ok && validity.approx;
   const smoothing = isLine && spec.line.smoothing.method !== 'none';
   const nonCausal = smoothing && !SMOOTHERS[spec.line.smoothing.method].causal;
-  const openSettings = () => ui.set({ settingsOpen: true });
+  const openSettings = () => setUi({ settingsOpen: true });
 
   const dir = bar ? Math.sign((isLine ? (bar.line ?? bar.close) : bar.close) - (isLine ? (bar.prevClose ?? bar.close) : bar.open)) : 0;
   const tone = dir > 0 ? 'text-up' : dir < 0 ? 'text-down' : '';
@@ -49,7 +50,7 @@ export function Legend() {
     <div className="pointer-events-none absolute left-2 right-28 top-2 z-10 flex flex-col gap-1.5 text-xs sm:left-3">
       <div className="pointer-events-auto flex flex-wrap items-center gap-1">
         <Chip onClick={openSettings} title={approx ? 'Approximate: built from weekly bars by trading date' : 'Interval'} tone={approx ? 'warn' : 'default'}>
-          {isLine && spec.line.step === 'auto' ? 'Auto ' : ''}
+          {spec.interval === 'auto' ? 'Auto ' : ''}
           {intervalShortLabel(dspec.interval)}
           {approx ? ' ≈' : ''}
         </Chip>

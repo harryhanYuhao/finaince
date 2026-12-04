@@ -1,34 +1,47 @@
-// Saved chart-tool workspaces (design/08 §1): format, validation, upgrades and data references.
+// Saved chart-tool workspaces (design/08 §1, format v2 in design/09 §9): format, validation,
+// upgrades and data references.
 
-import type { DataOrigin } from './types';
-import { DEFAULT_SPEC, type ChartSpec, type DataRef, type RangePreset } from './spec';
+import type { DataOrigin, Interval } from './types';
+import {
+  DEFAULT_CANDLE,
+  DEFAULT_LINE,
+  DEFAULT_PANE_SCALE,
+  newId,
+  newPriceSeries,
+  newWindow,
+  priceSeriesOf,
+  type AnnotationSpec,
+  type DataRef,
+  type LayoutNode,
+  type LinkGroup,
+  type PaneScale,
+  type PaneSpec,
+  type PriceSeries,
+  type RangePreset,
+  type SeriesSpec,
+  type WindowSpec,
+} from './spec';
+import { PRESETS, normaliseSpecV1, parseDataRef, parseTimeFrame, windowFromV1 } from './legacy';
+
+export { newId, parseDataRef };
 
 export const WORKSPACE_FORMAT = 'finaince.workspace';
-export const WORKSPACE_VERSION = 1;
-
-export interface ChartDoc {
-  id: string;
-  spec: ChartSpec;
-}
+export const WORKSPACE_VERSION = 2;
 
 export interface WorkspaceDoc {
   format: typeof WORKSPACE_FORMAT;
-  version: 1;
+  version: 2;
   id: string;
   name: string;
   createdAt: number;
   updatedAt: number;
-  layout: { kind: 'single' };
-  charts: ChartDoc[];
-  activeChartId: string;
+  layout: LayoutNode;
+  windows: WindowSpec[];
+  activeWindowId: string;
+  links: LinkGroup[];
 }
 
-export function newId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-}
-
-export function newWorkspace(name = 'Untitled workspace', spec: ChartSpec = DEFAULT_SPEC, now = Date.now()): WorkspaceDoc {
-  const chartId = newId('c');
+export function newWorkspace(name = 'Untitled workspace', window: WindowSpec = newWindow(), now = Date.now()): WorkspaceDoc {
   return {
     format: WORKSPACE_FORMAT,
     version: WORKSPACE_VERSION,
@@ -36,10 +49,16 @@ export function newWorkspace(name = 'Untitled workspace', spec: ChartSpec = DEFA
     name,
     createdAt: now,
     updatedAt: now,
-    layout: { kind: 'single' },
-    charts: [{ id: chartId, spec }],
-    activeChartId: chartId,
+    layout: { kind: 'window', windowId: window.id },
+    windows: [window],
+    activeWindowId: window.id,
+    links: [],
   };
+}
+
+/** Data references of every price series, in window order. */
+export function docData(doc: Pick<WorkspaceDoc, 'windows'>): DataRef[] {
+  return doc.windows.flatMap((w) => priceSeriesOf(w).flatMap((s) => (s.data ? [s.data] : [])));
 }
 
 // ------------------------------------------------------------------------------ validation
@@ -48,66 +67,134 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length <= max;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const bool = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean' ? v : fallback);
+const oneOf = <T extends string>(v: unknown, vals: readonly T[], fallback: T): T => (vals.includes(v as T) ? (v as T) : fallback);
+const id = (v: unknown, prefix: string): string => (str(v, 100) && v ? v : newId(prefix));
 
-const PRESETS: RangePreset[] = ['1M', '3M', '6M', 'YTD', '1Y', '5Y', '10Y', 'MAX'];
-const SPAN_UNITS = ['day', 'week', 'month', 'year'];
-const TIMESPANS = ['minute', 'hour', 'day', 'week'];
+const INTERVAL_UNITS = ['second', 'minute', 'hour', 'day', 'week', 'month', 'year'];
 
-export function parseDataRef(v: unknown): DataRef | null {
-  if (!isObj(v)) return null;
-  switch (v.kind) {
-    case 'local':
-      return str(v.datasetId, 100) && str(v.label) ? { kind: 'local', datasetId: v.datasetId, label: v.label } : null;
-    case 'sample':
-      return v.sample === 'us500' ? { kind: 'sample', sample: 'us500' } : null;
-    case 'massive':
-      return str(v.ticker, 30) && num(v.multiplier) && TIMESPANS.includes(v.timespan as string) && num(v.years)
-        ? { kind: 'massive', ticker: v.ticker, multiplier: v.multiplier, timespan: v.timespan as 'day', years: v.years }
-        : null;
-    case 'custom':
-      return str(v.endpoint) && str(v.symbol, 50) ? { kind: 'custom', endpoint: v.endpoint, symbol: v.symbol } : null;
-    default:
-      return null;
-  }
+function parseInterval(v: unknown): WindowSpec['interval'] {
+  if (v === 'base' || v === 'auto') return v;
+  if (isObj(v) && INTERVAL_UNITS.includes(v.unit as string) && num(v.count) && v.count >= 1) return { unit: v.unit as Interval['unit'], count: Math.floor(v.count) };
+  return 'base';
 }
 
-function parseTimeFrame(v: unknown): ChartSpec['timeFrame'] {
-  if (isObj(v) && PRESETS.includes(v.preset as RangePreset)) return { preset: v.preset as RangePreset };
-  if (isObj(v) && isObj(v.start) && isObj(v.span) && num(v.start.year) && num(v.span.count) && SPAN_UNITS.includes(v.span.unit as string)) {
-    const start: { year: number; month?: number; day?: number } = { year: v.start.year };
-    if (num(v.start.month)) start.month = v.start.month;
-    if (num(v.start.day) && start.month) start.day = v.start.day;
-    return { start, span: { count: v.span.count, unit: v.span.unit as 'day' } };
-  }
-  return DEFAULT_SPEC.timeFrame;
+function parseScale(v: unknown, fallback: PaneScale): PaneScale {
+  if (!isObj(v)) return fallback;
+  return { mode: oneOf(v.mode, ['auto', 'price', 'percent', 'indexed100'] as const, fallback.mode), log: bool(v.log, false) };
 }
 
-/** Defaults for anything missing; nested groups are merged so new fields get defaults. */
-export function normaliseSpec(raw: unknown): ChartSpec {
-  const p = isObj(raw) ? raw : {};
-  const pick = <K extends keyof ChartSpec>(k: K, ok: (v: unknown) => boolean): ChartSpec[K] => (ok(p[k]) ? (p[k] as ChartSpec[K]) : DEFAULT_SPEC[k]);
-  const oneOf = (...vals: string[]) => (v: unknown) => vals.includes(v as string);
+function parsePrice(v: Obj): PriceSeries {
+  return newPriceSeries({
+    id: id(v.id, 's'),
+    data: parseDataRef(v.data),
+    datasetId: str(v.datasetId, 100) ? v.datasetId : null,
+    display: oneOf(v.display, ['candle', 'line'] as const, 'candle'),
+    candle: { ...DEFAULT_CANDLE, ...(isObj(v.candle) ? v.candle : {}) },
+    line: { ...DEFAULT_LINE, ...(isObj(v.line) ? v.line : {}) },
+    color: str(v.color, 50) ? v.color : 'accent.1',
+  });
+}
+
+function parseAnnotation(v: unknown): AnnotationSpec | null {
+  if (!isObj(v) || !str(v.paneId, 100) || !Array.isArray(v.points)) return null;
+  const tools = ['segment', 'ray', 'hline', 'vline', 'channel', 'fib', 'text', 'note'] as const;
+  if (!tools.includes(v.tool as (typeof tools)[number])) return null;
+  const points = v.points.filter((p): p is { time: number; value: number } => isObj(p) && num(p.time) && num(p.value));
+  const style = isObj(v.style) ? v.style : {};
   return {
-    version: 1,
-    datasetId: str(p.datasetId, 100) ? p.datasetId : null,
-    data: parseDataRef(p.data),
-    chartType: pick('chartType', oneOf('candle', 'line')),
-    timeFrame: parseTimeFrame(p.timeFrame),
-    candle: { ...DEFAULT_SPEC.candle, ...(isObj(p.candle) ? p.candle : {}) },
-    line: { ...DEFAULT_SPEC.line, ...(isObj(p.line) ? p.line : {}) },
-    volume: pick('volume', oneOf('off', 'linear', 'log')),
-    scale: pick('scale', oneOf('linear', 'log', 'percent', 'indexed100')),
-    showGaps: pick('showGaps', (v) => typeof v === 'boolean'),
-    displayZone: pick('displayZone', oneOf('exchange', 'local', 'utc')),
-    grid: pick('grid', (v) => typeof v === 'boolean'),
+    id: id(v.id, 'a'),
+    tool: v.tool as AnnotationSpec['tool'],
+    paneId: v.paneId,
+    seriesId: str(v.seriesId, 100) ? v.seriesId : null,
+    points: points.map((p) => ({ time: p.time, value: p.value })),
+    style: {
+      color: str(style.color, 50) ? style.color : 'accent.1',
+      width: ([1, 2, 3, 4] as const).find((w) => w === style.width) ?? 1,
+      dash: oneOf(style.dash, ['solid', 'dash', 'dot'] as const, 'solid'),
+    },
+    ...(str(v.text, 2000) ? { text: v.text } : {}),
+    locked: bool(v.locked, false),
   };
+}
+
+/** A v2 window: bad values get defaults; volume series must follow a price series; empty panes go. */
+export function normaliseWindow(raw: unknown): WindowSpec {
+  const v = isObj(raw) ? raw : {};
+  const base = newWindow({ id: id(v.id, 'win') });
+  const panes: PaneSpec[] = (Array.isArray(v.panes) ? v.panes : []).filter(isObj).map((p) => ({
+    id: id(p.id, 'p'),
+    height: num(p.height) && p.height > 0 ? p.height : 0.2,
+    collapsed: bool(p.collapsed, false),
+    scale: parseScale(p.scale, DEFAULT_PANE_SCALE),
+    series: (Array.isArray(p.series) ? p.series : []).filter(isObj).flatMap((s): SeriesSpec[] => {
+      if (s.kind === 'price') return [parsePrice(s)];
+      if (s.kind === 'volume' && str(s.follows, 100)) return [{ kind: 'volume', id: id(s.id, 's'), follows: s.follows, log: bool(s.log, false) }];
+      return [];
+    }),
+  }));
+  const priceIds = new Set(panes.flatMap((p) => p.series.filter((s) => s.kind === 'price').map((s) => s.id)));
+  for (const p of panes) p.series = p.series.filter((s) => s.kind === 'price' || priceIds.has(s.follows));
+  const kept = panes.filter((p) => p.series.length > 0);
+  const w: WindowSpec = {
+    id: base.id,
+    timeFrame: v.timeFrame === undefined ? base.timeFrame : parseTimeFrame(v.timeFrame),
+    interval: parseInterval(v.interval),
+    alignment: oneOf(v.alignment, ['calendar', 'rollingFirst', 'rollingLast'] as const, base.alignment),
+    displayZone: oneOf(v.displayZone, ['exchange', 'local', 'utc'] as const, base.displayZone),
+    showGaps: bool(v.showGaps, base.showGaps),
+    grid: bool(v.grid, base.grid),
+    panes: kept.length ? kept : base.panes,
+    annotations: (Array.isArray(v.annotations) ? v.annotations : []).flatMap((a) => parseAnnotation(a) ?? []),
+  };
+  // Kept panes always hold a price series (volume needs one to follow), so every window has an
+  // anchor for its time axis (design/09 §5.2); a window with nothing valid gets the defaults.
+  return w;
+}
+
+function parseLayout(v: unknown, windowIds: string[]): LayoutNode {
+  const seen = new Set<string>();
+  const walk = (n: unknown, depth: number): LayoutNode | null => {
+    if (!isObj(n) || depth > 8) return null;
+    if (n.kind === 'window') {
+      if (!str(n.windowId, 100) || !windowIds.includes(n.windowId) || seen.has(n.windowId)) return null;
+      seen.add(n.windowId);
+      return { kind: 'window', windowId: n.windowId };
+    }
+    if (n.kind === 'split' && Array.isArray(n.children) && n.children.length >= 2) {
+      const children = n.children.map((c) => walk(c, depth + 1));
+      if (children.some((c) => c === null)) return null;
+      const sizes = Array.isArray(n.sizes) && n.sizes.length === children.length && n.sizes.every((x) => num(x) && x > 0) ? (n.sizes as number[]) : children.map(() => 1);
+      const total = sizes.reduce((a, b) => a + b, 0);
+      return { kind: 'split', dir: n.dir === 'column' ? 'column' : 'row', sizes: sizes.map((x) => x / total), children: children as LayoutNode[] };
+    }
+    return null;
+  };
+  const tree = walk(v, 0);
+  if (tree && seen.size === windowIds.length) return tree;
+  return defaultLayout(windowIds);
+}
+
+/** Windows side by side, in order. */
+export function defaultLayout(windowIds: string[]): LayoutNode {
+  if (windowIds.length === 1) return { kind: 'window', windowId: windowIds[0] };
+  return { kind: 'split', dir: 'row', sizes: windowIds.map(() => 1 / windowIds.length), children: windowIds.map((windowId) => ({ kind: 'window', windowId })) };
+}
+
+function parseLinks(v: unknown, windowIds: string[]): LinkGroup[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter(isObj).flatMap((g): LinkGroup[] => {
+    const members = (Array.isArray(g.windowIds) ? g.windowIds : []).filter((w): w is string => str(w, 100) && windowIds.includes(w));
+    if (members.length < 2) return [];
+    return [{ id: id(g.id, 'l'), color: str(g.color, 50) ? g.color : 'accent.2', crosshair: bool(g.crosshair, true), timeRange: bool(g.timeRange, true), windowIds: members }];
+  });
 }
 
 export type ParseResult = { ok: true; doc: WorkspaceDoc; upgraded: boolean } | { ok: false; reason: string };
 
 /**
- * Validate a stored or imported workspace and upgrade older shapes (design/08 §1.3). Accepts a
- * workspace document, or the pre-workspace `{ state: { spec } }` / bare ChartSpec.
+ * Validate a stored or imported workspace and upgrade older shapes (design/08 §1.3, 09 §9.1).
+ * Accepts a v2 or v1 workspace document, or the pre-workspace `{ state: { spec } }` / bare v1 spec.
  */
 export function parseWorkspace(input: unknown, now = Date.now()): ParseResult {
   if (!isObj(input)) return { ok: false, reason: 'This is not a FinAInce workspace file.' };
@@ -115,28 +202,37 @@ export function parseWorkspace(input: unknown, now = Date.now()): ParseResult {
     // Pre-workspace localStorage value, or a bare chart spec.
     const legacy = isObj(input.state) && isObj(input.state.spec) ? input.state.spec : input.version === 1 && 'chartType' in input ? input : null;
     if (!legacy) return { ok: false, reason: 'This is not a FinAInce workspace file.' };
-    return { ok: true, doc: newWorkspace('Untitled workspace', normaliseSpec(legacy), now), upgraded: true };
+    return { ok: true, doc: newWorkspace('Untitled workspace', windowFromV1(normaliseSpecV1(legacy)), now), upgraded: true };
   }
   if (!num(input.version) || input.version > WORKSPACE_VERSION) {
     return { ok: false, reason: `This workspace was saved by a newer version of FinAInce (format ${String(input.version)}). Update the app to open it.` };
   }
-  const charts = Array.isArray(input.charts)
-    ? input.charts.filter(isObj).map((c) => ({ id: str(c.id, 100) ? c.id : newId('c'), spec: normaliseSpec(c.spec) }))
-    : [];
-  if (charts.length === 0) charts.push({ id: newId('c'), spec: DEFAULT_SPEC });
-  const name = str(input.name, 200) && input.name.trim() ? input.name.trim() : 'Untitled workspace';
+  const upgraded = input.version < 2;
+  // v1: one window per chart, keeping the chart ids.
+  const windows: WindowSpec[] = upgraded
+    ? (Array.isArray(input.charts) ? input.charts : []).filter(isObj).map((c) => windowFromV1(normaliseSpecV1(c.spec), str(c.id, 100) && c.id ? c.id : undefined))
+    : (Array.isArray(input.windows) ? input.windows : []).map(normaliseWindow);
+  const seen = new Set<string>();
+  for (const w of windows) {
+    if (seen.has(w.id)) w.id = newId('win');
+    seen.add(w.id);
+  }
+  if (windows.length === 0) windows.push(newWindow());
+  const ids = windows.map((w) => w.id);
+  const active = upgraded ? input.activeChartId : input.activeWindowId;
   const doc: WorkspaceDoc = {
     format: WORKSPACE_FORMAT,
     version: WORKSPACE_VERSION,
-    id: str(input.id, 100) ? input.id : newId('w'),
-    name,
+    id: str(input.id, 100) && input.id ? input.id : newId('w'),
+    name: str(input.name, 200) && input.name.trim() ? input.name.trim() : 'Untitled workspace',
     createdAt: num(input.createdAt) ? input.createdAt : now,
     updatedAt: num(input.updatedAt) ? input.updatedAt : now,
-    layout: { kind: 'single' },
-    charts,
-    activeChartId: charts.some((c) => c.id === input.activeChartId) ? (input.activeChartId as string) : charts[0].id,
+    layout: upgraded ? defaultLayout(ids) : parseLayout(input.layout, ids),
+    windows,
+    activeWindowId: ids.includes(active as string) ? (active as string) : ids[0],
+    links: upgraded ? [] : parseLinks(input.links, ids),
   };
-  return { ok: true, doc, upgraded: false };
+  return { ok: true, doc, upgraded };
 }
 
 // --------------------------------------------------------------------------- data references

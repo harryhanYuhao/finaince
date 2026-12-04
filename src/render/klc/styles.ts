@@ -1,7 +1,7 @@
 // Design tokens → KLineChart Styles (design/05 §5.1 "Theme").
 
 import { BarFlag } from '@/core/model/types';
-import type { ChartSpec } from '@/core/model/spec';
+import type { ChartView } from '@/core/model/spec';
 import { withAlpha, type ChartTheme } from '../theme';
 import type { DeepPartial, KLineData, Styles } from 'klinecharts';
 
@@ -9,7 +9,7 @@ function flagsOf(d: KLineData | null): number {
   return (d?.flags as number | undefined) ?? BarFlag.Complete;
 }
 
-export function buildStyles(theme: ChartTheme, spec: ChartSpec): DeepPartial<Styles> {
+export function buildStyles(theme: ChartTheme, spec: ChartView): DeepPartial<Styles> {
   const isLine = spec.chartType === 'line';
   const { up, down, neutral } = theme;
   const smoothing = spec.line.smoothing.method !== 'none';

@@ -20,6 +20,8 @@ import { useActiveMeta, useThemeName } from './hooks';
 import { useShortcuts } from './useShortcuts';
 import { useFreshness } from './useFreshness';
 import { enterChartTool } from '../workspaces/actions';
+import { useWindows } from '@/state/windows';
+import { WindowProvider, useWindowUi } from './window';
 
 export default function Workspace() {
   useThemeName();
@@ -27,7 +29,7 @@ export default function Workspace() {
   const meta = useActiveMeta();
   const status = useDatasets((s) => s.status);
   const settingsOpen = useUi((s) => s.settingsOpen);
-  const loading = useUi((s) => s.loading);
+  const windowId = useWindows((s) => s.activeId);
   const dataProblem = useUi((s) => s.dataProblem);
 
   useFreshness(meta);
@@ -47,17 +49,9 @@ export default function Workspace() {
                 <Headline />
                 <RangeBar />
               </div>
-              <div className="relative min-h-[15rem] flex-1 border-t border-line">
-                {loading && (
-                  <div className="absolute inset-x-0 top-0 z-20 h-0.5 overflow-hidden">
-                    <div className="animate-progress h-full w-1/3 bg-accent" />
-                  </div>
-                )}
-                <ChartHost />
-                <Legend />
-                <ChartSettingsButton />
-              </div>
-              <OverviewStrip />
+              <WindowProvider key={windowId} id={windowId}>
+                <ChartWindow />
+              </WindowProvider>
               <StatsStrip />
             </>
           ) : dataProblem ? (
@@ -81,5 +75,25 @@ export default function Workspace() {
       <MassiveDialog />
       <MessageStack />
     </div>
+  );
+}
+
+/** One chart window (design/09 §3): the chart, its legend and overview strip. */
+function ChartWindow() {
+  const loading = useWindowUi((w) => w.loading);
+  return (
+    <>
+      <div className="relative min-h-[15rem] flex-1 border-t border-line">
+        {loading && (
+          <div className="absolute inset-x-0 top-0 z-20 h-0.5 overflow-hidden">
+            <div className="animate-progress h-full w-1/3 bg-accent" />
+          </div>
+        )}
+        <ChartHost />
+        <Legend />
+        <ChartSettingsButton />
+      </div>
+      <OverviewStrip />
+    </>
   );
 }

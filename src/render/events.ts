@@ -34,5 +34,3 @@ export class Emitter<T> {
     return () => this.listeners.delete(l);
   }
 }
-
-export const hoverBus = new Emitter<HoverBar | null>(null);

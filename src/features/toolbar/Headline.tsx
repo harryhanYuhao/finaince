@@ -1,10 +1,9 @@
 'use client';
 
 import { BarFlag } from '@/core/model/types';
-import { useWorkspace } from '@/state/workspace';
-import { useUi } from '@/state/ui';
 import { formatBarTime, formatPct, formatPrice, formatSigned } from '@/render/format';
-import { useActiveMeta, useHover } from '../workspace/hooks';
+import { useActiveMeta } from '../workspace/hooks';
+import { useChartView, useWindowHover, useWindowUi } from '../workspace/window';
 import { useDerivation } from '../workspace/useDerivation';
 import { cx } from '@/components/ui';
 import { spanLabel, startDateLabel } from '@/core/time/customRange';
@@ -23,12 +22,12 @@ const PRESET_LABEL: Record<string, string> = {
 /** Google-Finance-style headline; follows the cursor while hovering (design/06 §2). */
 export function Headline() {
   const meta = useActiveMeta();
-  const spec = useWorkspace((s) => s.spec);
-  const stats = useUi((s) => s.stats);
-  const hover = useHover();
+  const spec = useChartView();
+  const stats = useWindowUi((w) => w.stats);
+  const hover = useWindowHover();
   const dspec = useDerivation();
-  const lastBar = useUi((s) => s.lastBar);
-  if (!meta) return null;
+  const lastBar = useWindowUi((w) => w.lastBar);
+  if (!meta || !spec) return null;
 
   const isLine = spec.chartType === 'line';
   const hoverValue = hover ? (isLine ? (hover.smooth ?? hover.line ?? hover.close) : hover.close) : null;

@@ -2,10 +2,9 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { rootPxFor, usePrefs } from '@/state/prefs';
-import { useWorkspace } from '@/state/workspace';
+import { useChartView } from './window';
 import { useDatasets } from '@/state/datasets';
 import { chartTheme, type ThemeName } from '@/render/theme';
-import { hoverBus, type HoverBar } from '@/render/events';
 import type { DatasetMeta } from '@/core/model/types';
 
 function subscribeDark(cb: () => void) {
@@ -42,15 +41,8 @@ export function useChartTheme() {
   return useMemo(() => chartTheme(name, convention, rootPx / 16), [name, convention, rootPx]);
 }
 
+/** Dataset of this window's main series (the active window's outside a window). */
 export function useActiveMeta(): DatasetMeta | null {
-  const id = useWorkspace((s) => s.spec.datasetId);
+  const id = useChartView()?.datasetId;
   return useDatasets((s) => (id ? (s.metas[id] ?? null) : null));
-}
-
-export function useHover(): HoverBar | null {
-  return useSyncExternalStore(
-    (cb) => hoverBus.subscribe(cb),
-    () => hoverBus.get(),
-    () => null,
-  );
 }

@@ -3,16 +3,17 @@
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Field, IconButton, NumberSlider, Segmented, Select, Toggle } from '@/components/ui';
-import { useWorkspace } from '@/state/workspace';
+import { updateAnchor } from '@/state/workspace';
 import { useUi } from '@/state/ui';
-import { DEFAULT_SPEC } from '@/core/model/spec';
-import type { ChartSpec, LineStyle } from '@/core/model/spec';
+import { DEFAULT_CANDLE, setScale, setVolume } from '@/core/model/spec';
+import type { LineStyle, PriceSeries, WindowSpec } from '@/core/model/spec';
 import { SMOOTHERS, warmup, windowPoints, type SmoothingMethod, type SmoothingSpec } from '@/core/transforms/smoothing';
 import { PRICE_SOURCE_LABEL, type PriceSource } from '@/core/transforms/priceSource';
 import { intervalLongLabel, intervalPerLabel } from '@/core/time/interval';
 import { IntervalPicker } from '../toolbar/RangeBar';
 import { useActiveMeta } from '../workspace/hooks';
 import { useDerivation } from '../workspace/useDerivation';
+import { useChartView, useWindowId } from '../workspace/window';
 import type { Draft } from 'immer';
 
 function Section({ title, children, onReset }: { title: string; children: ReactNode; onReset?: () => void }) {
@@ -80,14 +81,17 @@ function SmoothingPreview({ method }: { method: SmoothingMethod }) {
 }
 
 export function SettingsDrawer() {
-  const spec = useWorkspace((s) => s.spec);
-  const update = useWorkspace((s) => s.update);
+  const windowId = useWindowId();
+  const spec = useChartView();
   const meta = useActiveMeta();
   const dspec = useDerivation();
   const set = useUi((s) => s.set);
-  if (!meta) return null;
+  if (!meta || !spec) return null;
 
-  const u = (group: string) => (recipe: (d: Draft<ChartSpec>) => void) => update(recipe, group);
+  // Settings edit the window's main series `s` and, for window-wide settings, the window `w`.
+  type Recipe = (s: Draft<PriceSeries>, w: Draft<WindowSpec>) => void;
+  const update = (recipe: Recipe, group?: string) => updateAnchor(recipe, { windowId, group });
+  const u = (group: string) => (recipe: Recipe) => update(recipe, group);
   const isLine = spec.chartType === 'line';
   const sm = spec.line.smoothing;
   const per = dspec ? intervalPerLabel(dspec.interval) : 'point';
@@ -107,8 +111,10 @@ export function SettingsDrawer() {
         <Section
           title="Candles"
           onReset={() =>
-            update((s) => {
-              s.candle = DEFAULT_SPEC.candle;
+            update((s, w) => {
+              s.candle = DEFAULT_CANDLE;
+              w.interval = 'base';
+              w.alignment = 'calendar';
             })
           }
         >
@@ -121,8 +127,8 @@ export function SettingsDrawer() {
           >
             <Select
               label="Bucket alignment"
-              value={spec.candle.alignment}
-              onChange={(v) => u('candle')((s) => void (s.candle.alignment = v))}
+              value={spec.alignment}
+              onChange={(v) => u('candle')((_, w) => void (w.alignment = v))}
               options={[
                 { value: 'calendar', label: 'Calendar' },
                 { value: 'rollingFirst', label: 'Rolling from first bar' },
@@ -156,15 +162,15 @@ export function SettingsDrawer() {
           <Section
             title="Accuracy"
             onReset={() =>
-              update((s) => {
-                s.line.step = 'auto';
+              update((s, w) => {
+                w.interval = 'auto';
                 s.line.priceSource = 'close';
               })
             }
           >
             <Field
               label="One point per"
-              hint={dspec ? `${spec.line.step === 'auto' ? 'Auto: ' : ''}1 point per ${per}. Auto picks the finest step that fits the screen.` : undefined}
+              hint={dspec ? `${spec.interval === 'auto' ? 'Auto: ' : ''}1 point per ${per}. Auto picks the finest step that fits the screen.` : undefined}
               info="The line is sampled at a uniform step. No hidden thinning is applied, so every drawn point is a real aggregated value."
             >
               <IntervalPicker />
@@ -309,7 +315,7 @@ export function SettingsDrawer() {
           <Select
             label="Price scale"
             value={spec.scale}
-            onChange={(v) => update((s) => void (s.scale = v))}
+            onChange={(v) => update((s, w) => setScale(w as WindowSpec, s.id, v))}
             options={[
               { value: 'linear', label: 'Linear' },
               { value: 'log', label: logBlocked ? 'Logarithmic (needs prices > 0)' : 'Logarithmic', disabled: logBlocked },
@@ -322,7 +328,7 @@ export function SettingsDrawer() {
           <Segmented
             label="Volume pane"
             value={meta.volumeKind === 'none' ? 'off' : spec.volume}
-            onChange={(v) => update((s) => void (s.volume = v))}
+            onChange={(v) => update((s, w) => setVolume(w as WindowSpec, s.id, v))}
             options={[
               { value: 'off', label: 'Off' },
               { value: 'linear', label: 'Linear', disabled: meta.volumeKind === 'none' },
@@ -333,8 +339,8 @@ export function SettingsDrawer() {
       </Section>
 
       <Section title="Display">
-        <Toggle label="Grid lines" checked={spec.grid} onChange={(v) => update((s) => void (s.grid = v))} />
-        <Toggle label="Mark data gaps" hint="Dotted line where expected bars are missing" checked={spec.showGaps} onChange={(v) => update((s) => void (s.showGaps = v))} />
+        <Toggle label="Grid lines" checked={spec.grid} onChange={(v) => update((_, w) => void (w.grid = v))} />
+        <Toggle label="Mark data gaps" hint="Dotted line where expected bars are missing" checked={spec.showGaps} onChange={(v) => update((_, w) => void (w.showGaps = v))} />
       </Section>
 
       <Section title="Data">
@@ -342,7 +348,7 @@ export function SettingsDrawer() {
           <Segmented
             label="Display time zone"
             value={spec.displayZone}
-            onChange={(v) => update((s) => void (s.displayZone = v))}
+            onChange={(v) => update((_, w) => void (w.displayZone = v))}
             options={[
               { value: 'exchange', label: 'Exchange' },
               { value: 'local', label: 'Local' },

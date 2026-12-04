@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { Overview } from '@/pipeline/derive';
-import { useUi } from '@/state/ui';
 import { dataWorker } from '@/workers/client';
 import { useChartTheme } from './hooks';
 import { useDerivation } from './useDerivation';
 import { getEngine } from './engineRef';
+import { useWindowId, useWindowUi } from './window';
 import { withAlpha } from '@/render/theme';
 
 const BASE_HEIGHT = 36;
@@ -21,7 +21,8 @@ export function OverviewStrip() {
   const dspec = useDerivation();
   const theme = useChartTheme();
   const HEIGHT = Math.round(BASE_HEIGHT * theme.scale);
-  const visible = useUi((s) => s.visibleRange);
+  const windowId = useWindowId();
+  const visible = useWindowUi((w) => w.visibleRange);
   const [data, setData] = useState<Overview | null>(null);
   const [width, setWidth] = useState(0);
   const drag = useRef<{ startX: number; span: number; startCenter: number } | null>(null);
@@ -106,7 +107,7 @@ export function OverviewStrip() {
   const moveTo = (center: number, span: number) => {
     const from = Math.max(t0, center - span / 2);
     const to = Math.min(t1, from + span);
-    getEngine()?.showRange({ from: Math.max(t0, to - span), to });
+    getEngine(windowId)?.showRange({ from: Math.max(t0, to - span), to });
   };
 
   if (!dspec) return null;

@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ingestText } from '@/core/ingest/ingest';
-import { DEFAULT_SPEC, type DerivationSpec } from '@/core/model/spec';
+import { chartView, newPriceSeries, newWindow, type DerivationSpec } from '@/core/model/spec';
 import { derive, overview, page, rangeInfo, toCsv } from '@/pipeline/derive';
+import { intervalMs } from '@/core/time/interval';
+import type { Interval } from '@/core/model/types';
 import { resolveDerivation, resolveTimeFrame, presetEnabled } from '@/pipeline/resolve';
 
 const ds = ingestText(readFileSync('data/US500_SB_1w_1998-01-04_2026-11-15.csv', 'utf8'), {
@@ -63,9 +65,15 @@ describe('time frames', () => {
   });
 
   it('auto step depends on width and time frame', () => {
-    const line = { ...DEFAULT_SPEC, chartType: 'line' as const, timeFrame: { preset: 'MAX' as const } };
+    const line = chartView(newWindow({ price: newPriceSeries({ display: 'line' }), patch: { interval: 'auto', timeFrame: { preset: 'MAX' } } }));
     expect(resolveDerivation(line, meta, 1200).interval).toEqual({ unit: 'week', count: 1 });
     expect(resolveDerivation(line, meta, 300).interval).toEqual({ unit: 'week', count: 4 });
+  });
+
+  it('auto interval keeps candles wider than lines', () => {
+    const view = (display: 'candle' | 'line') => chartView(newWindow({ price: newPriceSeries({ display }), patch: { interval: 'auto', timeFrame: { preset: 'MAX' } } }));
+    const ms = (i: { unit: string; count: number }) => intervalMs(i as Interval);
+    expect(ms(resolveDerivation(view('candle'), meta, 300).interval)).toBeGreaterThan(ms(resolveDerivation(view('line'), meta, 300).interval));
   });
 });
 

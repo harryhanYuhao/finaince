@@ -9,7 +9,7 @@ import { sniffColumns, mappingFromRoles } from '@/core/ingest/columns';
 import { detectGaps } from '@/core/ingest/gaps';
 import { parseFileNameHint } from '@/core/ingest/infer';
 import { BarFlag, emptySeries, type BarSeries, type SessionSpec } from '@/core/model/types';
-import { DEFAULT_SPEC, type DerivationSpec } from '@/core/model/spec';
+import { chartView, newPriceSeries, newWindow, type DerivationSpec } from '@/core/model/spec';
 import { resample } from '@/core/transforms/resample';
 import { ema, sma, wma, smooth } from '@/core/transforms/smoothing';
 import { rangeStats } from '@/core/stats/rangeStats';
@@ -446,7 +446,7 @@ describe('pipeline edges', () => {
     const ytd = resolveTimeFrame({ preset: 'YTD' }, ds.meta);
     expect(new Date(ytd.from).toISOString().slice(0, 10) <= '2024-01-01').toBe(true);
     expect(ytd.from).toBeGreaterThanOrEqual(Date.UTC(2023, 11, 31));
-    const line = { ...DEFAULT_SPEC, chartType: 'line' as const, timeFrame: { preset: 'MAX' as const } };
+    const line = chartView(newWindow({ price: newPriceSeries({ display: 'line' }), patch: { interval: 'auto', timeFrame: { preset: 'MAX' } } }));
     expect(resolveDerivation(line, ds.meta, 2000).interval).toEqual({ unit: 'day', count: 1 });
     expect(resolveDerivation(line, ds.meta, 100).interval.unit).not.toBe('day');
   });

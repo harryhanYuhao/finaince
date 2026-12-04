@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { ChevronDown, Copy, Download, FilePlus2, LayoutDashboard, Trash2, Upload } from 'lucide-react';
 import { Button, IconButton, Popover, PopoverContent, PopoverTrigger, cx } from '@/components/ui';
-import { dataLabel } from '@/core/model/workspace';
+import { dataLabel, docData } from '@/core/model/workspace';
 import { formatDateShort } from '@/render/format';
 import { useWorkspace } from '@/state/workspace';
 import {
@@ -23,7 +23,7 @@ const item = 'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left te
 /** Workspace name (rename in place) and the workspaces menu (design/08 §1.5). */
 export function WorkspaceMenu() {
   const current = useWorkspace((s) => s.current);
-  const hasData = useWorkspace((s) => !!s.spec.data);
+  const hasData = useWorkspace((s) => docData(s.content).length > 0);
   const items = useWorkspaceList((s) => s.items);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -136,7 +136,7 @@ export function WorkspaceMenu() {
                     <span className="truncate">{w.name}</span>
                   </div>
                   <div className="truncate text-xs text-muted">
-                    {w.charts.map((c) => dataLabel(c.spec.data)).join(', ')} · {formatDateShort(w.updatedAt)}
+                    {docData(w).map(dataLabel).join(', ')} · {formatDateShort(w.updatedAt)}
                   </div>
                 </button>
                 {confirmDelete === w.id ? (

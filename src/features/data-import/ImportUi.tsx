@@ -10,7 +10,7 @@ import { intervalLongLabel } from '@/core/time/interval';
 import { formatDateShort } from '@/render/format';
 import { confirmMapping, importFile, loadSample, resolveData } from './actions';
 import { useWorkspace } from '@/state/workspace';
-import { dataLabel } from '@/core/model/workspace';
+import { dataLabel, docData } from '@/core/model/workspace';
 import { importWorkspaceFile, openWorkspace, useWorkspaceList } from '../workspaces/actions';
 import { useActiveMeta } from '../workspace/hooks';
 import { Logo } from '@/components/Logo';
@@ -86,7 +86,7 @@ export function EmptyState() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{w.name}</span>
                       <span className="block truncate text-xs text-muted">
-                        {w.charts.map((c) => dataLabel(c.spec.data)).join(', ')} · edited {formatDateShort(w.updatedAt)}
+                        {docData(w).map(dataLabel).join(', ')} · edited {formatDateShort(w.updatedAt)}
                       </span>
                     </span>
                   </button>

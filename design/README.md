@@ -32,3 +32,4 @@ An interactive, good-looking stock chart for user-supplied data (first format: `
 6. [06-ui-ux.md](06-ui-ux.md): layout, settings drawer, visual identity, import flow, accessibility
 7. [07-roadmap-and-quality.md](07-roadmap-and-quality.md): milestones (incl. KLineChart spike), tests, performance budgets, licensing, open questions
 8. [08-workspaces-and-symbol-pages.md](08-workspaces-and-symbol-pages.md): saved chart-tool workspaces (format, data references, autosave, export/import, hand-off) and the planned symbol pages
+9. [09-windows-panes-series.md](09-windows-panes-series.md): proposed chart-tool layout: tiled windows, panes and series, compare on a percent axis, drawing toolbar, workspace format v2

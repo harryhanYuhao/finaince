@@ -85,4 +85,4 @@ Search by ticker or name (Massive's ticker reference endpoint); results link to 
 
 ## 4. Multi-chart (later)
 
-The format is ready (`charts[]`, `layout`). The work is in chart-mode state that is still global today: visible range, stats, hover, last bar, the "bars shown" note, the settings panel. Each moves to per-chart state, and layouts (`split-h`, `split-v`, `grid`) plus links (crosshair, time range) are added to the workspace.
+The format is ready (`charts[]`, `layout`). The work is in chart-mode state that is still global today: visible range, stats, hover, last bar, the "bars shown" note, the settings panel. Each moves to per-chart state, and layouts (`split-h`, `split-v`, `grid`) plus links (crosshair, time range) are added to the workspace. Designed in [09](09-windows-panes-series.md).

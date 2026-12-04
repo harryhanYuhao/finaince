@@ -1,8 +1,8 @@
 'use client';
 
-import { useUi } from '@/state/ui';
+import { useWindowUi } from './window';
 
-/** Effective derivation (resolved interval / auto step) of the visible chart. */
+/** Effective derivation (resolved interval / auto step) of this window's chart. */
 export function useDerivation() {
-  return useUi((s) => s.derivation);
+  return useWindowUi((w) => w.derivation);
 }

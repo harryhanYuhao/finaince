@@ -1,7 +1,7 @@
 // Resolve user settings against a dataset: time-frame presets and the effective interval/step.
 
 import type { DatasetMeta, Interval, TimeRange } from '@/core/model/types';
-import type { ChartSpec, DerivationSpec, RangePreset, TimeFrame } from '@/core/model/spec';
+import type { ChartView, DerivationSpec, RangePreset, TimeFrame } from '@/core/model/spec';
 import { checkTarget, intervalMs } from '@/core/time/interval';
 import { autoStep } from '@/core/transforms/autoStep';
 import { tradingDay } from '@/core/time/tradingDate';
@@ -73,23 +73,22 @@ export function baseOr(i: Interval | 'base', meta: DatasetMeta): Interval {
 }
 
 /** Effective data interval for the chart, plus the derivation spec for the worker. */
-export function resolveDerivation(spec: ChartSpec, meta: DatasetMeta, plotWidthPx: number): DerivationSpec {
+export function resolveDerivation(spec: ChartView, meta: DatasetMeta, plotWidthPx: number): DerivationSpec {
   let interval: Interval;
-  if (spec.chartType === 'candle') {
-    interval = baseOr(spec.candle.interval, meta);
-  } else if (spec.line.step === 'auto') {
+  if (spec.interval === 'auto') {
+    // The coarsest step at which the time frame still fits: thin lines can be denser than candles.
     const tf = resolveTimeFrame(spec.timeFrame, meta);
     const bars = Math.max(1, Math.round((tf.to - tf.from) / intervalMs(meta.baseInterval)) + 1);
-    interval = autoStep(meta.baseInterval, bars, plotWidthPx, LINE_MIN_SLOT_PX);
+    interval = autoStep(meta.baseInterval, bars, plotWidthPx, spec.chartType === 'line' ? LINE_MIN_SLOT_PX : CANDLE_MIN_READABLE_PX);
   } else {
-    interval = baseOr(spec.line.step, meta);
+    interval = baseOr(spec.interval, meta);
   }
   if (!checkTarget(meta.baseInterval, interval).ok) interval = meta.baseInterval;
   return {
     datasetId: meta.id,
     kind: spec.chartType,
     interval,
-    alignment: spec.candle.alignment,
+    alignment: spec.alignment,
     priceSource: spec.line.priceSource,
     smoothing: spec.line.smoothing,
     smoothInLogSpace: spec.line.smoothInLogSpace,

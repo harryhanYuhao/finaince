@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useWorkspace } from '@/state/workspace';
+import { updateAnchor, useWorkspace, windowSpec } from '@/state/workspace';
+import { anchorOf } from '@/core/model/spec';
 import { useUi } from '@/state/ui';
 import { useDatasets } from '@/state/datasets';
-import { getEngine } from './engineRef';
+import { cancelMeasure, getEngine, toggleMeasure } from './engineRef';
 
 /** Keyboard shortcuts (design/05 §6). Ignored while typing in inputs. */
 export function useShortcuts() {
@@ -28,34 +29,26 @@ export function useShortcuts() {
       }
       if (mod || e.altKey) return;
       const engine = getEngine();
-      const hasData = !!ws.spec.datasetId;
+      const w = windowSpec();
+      const datasetId = w ? anchorOf(w)?.datasetId : null;
+      const hasData = !!datasetId;
       switch (e.key) {
         case 'c':
         case 'C': {
-          const meta = ws.spec.datasetId ? useDatasets.getState().metas[ws.spec.datasetId] : null;
-          if (hasData && !meta?.synthetic) ws.update((s) => void (s.chartType = 'candle'));
+          const meta = datasetId ? useDatasets.getState().metas[datasetId] : null;
+          if (hasData && !meta?.synthetic) updateAnchor((s) => void (s.display = 'candle'));
           break;
         }
         case 'l':
         case 'L':
-          if (hasData) ws.update((s) => void (s.chartType = 'line'));
+          if (hasData) updateAnchor((s) => void (s.display = 'line'));
           break;
         case 'm':
         case 'M':
-          if (!engine || !hasData) break;
-          if (ui.measuring) {
-            engine.clearMeasure();
-            ui.set({ measuring: false });
-          } else {
-            engine.startMeasure();
-            ui.set({ measuring: true });
-          }
+          if (hasData) toggleMeasure();
           break;
         case 'Escape':
-          if (ui.measuring) {
-            engine?.clearMeasure();
-            ui.set({ measuring: false });
-          } else if (ui.settingsOpen) ui.set({ settingsOpen: false });
+          if (!cancelMeasure() && ui.settingsOpen) ui.set({ settingsOpen: false });
           break;
         case '/':
           e.preventDefault();

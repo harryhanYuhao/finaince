@@ -2,7 +2,7 @@
 
 import { dispose, init, type KLineData } from 'klinecharts';
 import type { BarSeries, DatasetMeta } from '@/core/model/types';
-import { DEFAULT_SPEC } from '@/core/model/spec';
+import { chartView, newWindow } from '@/core/model/spec';
 import { formatBarTime } from '../format';
 import type { ChartTheme } from '../theme';
 import { buildStyles } from './styles';
@@ -17,7 +17,7 @@ const Y_AXIS_PX = 64;
 export function mountMiniCandles(el: HTMLElement, bars: BarSeries, meta: DatasetMeta, theme: ChartTheme): MiniChart {
   const chart = init(el, { hotkey: { enabled: false }, layout: { barSpaceLimit: { min: 1, max: 60 } } });
   if (!chart) throw new Error('KLineChart failed to initialise');
-  const spec = { ...DEFAULT_SPEC, volume: 'off' as const };
+  const spec = chartView(newWindow({ volume: 'off' }));
   chart.setStyles(buildStyles(theme, spec));
   chart.setZoomEnabled(false);
   chart.setScrollEnabled(false);

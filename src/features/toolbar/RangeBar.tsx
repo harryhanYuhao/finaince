@@ -3,29 +3,32 @@
 import { useRef, useState } from 'react';
 import { CalendarDays, CalendarRange, CandlestickChart, ChevronDown, Info, LineChart } from 'lucide-react';
 import { Button, IconButton, Popover, PopoverContent, PopoverTrigger, Segmented, Select, cx } from '@/components/ui';
-import { useWorkspace } from '@/state/workspace';
-import { useUi } from '@/state/ui';
+import { updateAnchor, updateWindow, windowSpec } from '@/state/workspace';
+import { activeWindowId, patchWindow, windowState } from '@/state/windows';
 import { RANGE_PRESETS, presetEnabled, baseOr, resolveTimeFrame } from '@/pipeline/resolve';
 import { checkTarget, intervalLongLabel, intervalMs, intervalShortLabel, parseInterval, presetTargets, sameInterval } from '@/core/time/interval';
 import { MONTH_NAMES, addSpan, checkStartDate, spanLabel, startDateLabel, startDays, type Span, type SpanUnit } from '@/core/time/customRange';
 import { tradingDay } from '@/core/time/tradingDate';
 import { DAY, daysToCivil } from '@/core/time/tz';
 import type { Interval } from '@/core/model/types';
-import type { RangePreset } from '@/core/model/spec';
+import type { RangePreset, TimeFrame } from '@/core/model/spec';
 import { useActiveMeta } from '../workspace/hooks';
 import { useDerivation } from '../workspace/useDerivation';
+import { useChartView, useWindowUi } from '../workspace/window';
 
 export function selectPreset(preset: RangePreset) {
-  const ws = useWorkspace.getState();
-  const cur = ws.spec.timeFrame;
-  if ('preset' in cur && cur.preset === preset) {
-    useUi.setState((s) => ({ rangeNonce: s.rangeNonce + 1 }));
+  const cur = windowSpec()?.timeFrame;
+  if (cur && 'preset' in cur && cur.preset === preset) {
+    const id = activeWindowId();
+    patchWindow(id, { rangeNonce: windowState(id).rangeNonce + 1 });
     return;
   }
-  ws.update((s) => {
+  updateWindow((s) => {
     s.timeFrame = { preset };
   });
 }
+
+const DEFAULT_TIME_FRAME: TimeFrame = { preset: '1Y' };
 
 const SPAN_UNITS: { value: SpanUnit; label: string }[] = [
   { value: 'day', label: 'days' },
@@ -57,8 +60,7 @@ function civilLabel(days: number): string {
 /** Custom time frame: how much to show (span) and where it starts (year, month, day). */
 function CustomRange() {
   const meta = useActiveMeta();
-  const tf = useWorkspace((s) => s.spec.timeFrame);
-  const update = useWorkspace((s) => s.update);
+  const tf = useChartView()?.timeFrame ?? DEFAULT_TIME_FRAME;
   const [open, setOpen] = useState(false);
   const [count, setCount] = useState('1');
   const [unit, setUnit] = useState<SpanUnit>('year');
@@ -118,7 +120,7 @@ function CustomRange() {
     if ((r.to - r.from) / intervalMs(meta.baseInterval) < 1) {
       return setError(`Too short: the data is ${intervalLongLabel(meta.baseInterval).toLowerCase()}, so ${spanLabel(span)} holds fewer than two points.`);
     }
-    update((st) => {
+    updateWindow((st) => {
       st.timeFrame = { start: date.date, span };
     });
     setOpen(false);
@@ -253,24 +255,23 @@ function CustomRange() {
 /** Interval (candles) or sampling step (line) picker with free-text entry ("3w", "2M"). */
 export function IntervalPicker() {
   const meta = useActiveMeta();
-  const spec = useWorkspace((s) => s.spec);
-  const update = useWorkspace((s) => s.update);
+  const spec = useChartView();
   const dspec = useDerivation();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   if (!meta) return null;
 
+  if (!spec) return null;
   const isLine = spec.chartType === 'line';
   const effective = dspec?.interval ?? meta.baseInterval;
-  const auto = isLine && spec.line.step === 'auto';
+  const auto = spec.interval === 'auto';
   const approx = checkTarget(meta.baseInterval, effective);
   const isApprox = approx.ok && approx.approx;
 
   const choose = (i: Interval | 'auto') => {
-    update((s) => {
-      if (s.chartType === 'line') s.line.step = i === 'auto' ? 'auto' : sameInterval(i, meta.baseInterval) ? 'base' : i;
-      else if (i !== 'auto') s.candle.interval = sameInterval(i, meta.baseInterval) ? 'base' : i;
+    updateWindow((w) => {
+      w.interval = i === 'auto' ? 'auto' : sameInterval(i, meta.baseInterval) ? 'base' : i;
     });
     setOpen(false);
     setError(null);
@@ -295,14 +296,12 @@ export function IntervalPicker() {
       <PopoverContent align="end" className="w-64">
         <div className="mb-2 text-xs font-medium text-muted">{isLine ? 'One point per…' : 'Candle interval'}</div>
         <div className="grid grid-cols-4 gap-1">
-          {isLine && (
-            <Button size="sm" active={auto} onClick={() => choose('auto')} title="Finest step that fits the screen">
-              Auto
-            </Button>
-          )}
+          <Button size="sm" active={auto} onClick={() => choose('auto')} title={isLine ? 'Finest step that fits the screen' : 'Finest interval whose candles stay readable'}>
+            Auto
+          </Button>
           {presets.map((p) => {
             const v = checkTarget(meta.baseInterval, p);
-            const active = !auto && sameInterval(p, isLine ? baseOr(spec.line.step === 'auto' ? 'base' : spec.line.step, meta) : baseOr(spec.candle.interval, meta));
+            const active = !auto && sameInterval(p, baseOr(spec.interval === 'auto' ? 'base' : spec.interval, meta));
             return (
               <Button key={`${p.unit}${p.count}`} size="sm" active={active} onClick={() => choose(p)} title={intervalLongLabel(p) + (v.ok && v.approx ? ' (approximate boundaries)' : '')}>
                 {intervalShortLabel(p)}
@@ -358,11 +357,10 @@ export function IntervalPicker() {
  */
 function ViewNote() {
   const meta = useActiveMeta();
-  const overflow = useUi((s) => s.overflow);
-  const spec = useWorkspace((s) => s.spec);
-  const update = useWorkspace((s) => s.update);
+  const overflow = useWindowUi((w) => w.overflow);
+  const spec = useChartView();
   const dspec = useDerivation();
-  if (!meta || !overflow || !dspec) return null;
+  if (!meta || !overflow || !dspec || !spec) return null;
   const canGoMonthly =
     spec.chartType === 'candle' && ['minute', 'hour', 'day', 'week'].includes(dspec.interval.unit) && checkTarget(meta.baseInterval, { unit: 'month', count: 1 }).ok;
   return (
@@ -375,8 +373,8 @@ function ViewNote() {
         <button
           className="shrink-0 font-medium text-accent hover:underline"
           onClick={() =>
-            update((s) => {
-              s.candle.interval = { unit: 'month', count: 1 };
+            updateWindow((s) => {
+              s.interval = { unit: 'month', count: 1 };
             })
           }
         >
@@ -389,10 +387,9 @@ function ViewNote() {
 
 export function RangeBar() {
   const meta = useActiveMeta();
-  const spec = useWorkspace((s) => s.spec);
-  const update = useWorkspace((s) => s.update);
+  const spec = useChartView();
   const dspec = useDerivation();
-  if (!meta) return null;
+  if (!meta || !spec) return null;
   const interval = dspec?.interval ?? meta.baseInterval;
   const activePreset = 'preset' in spec.timeFrame ? spec.timeFrame.preset : null;
 
@@ -426,8 +423,8 @@ export function RangeBar() {
         label="Chart type"
         value={spec.chartType}
         onChange={(v) =>
-          update((s) => {
-            s.chartType = v;
+          updateAnchor((s) => {
+            s.display = v;
           })
         }
         options={[

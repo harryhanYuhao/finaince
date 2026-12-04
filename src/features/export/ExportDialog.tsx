@@ -5,7 +5,6 @@ import { FileImage, FileText, Sheet } from 'lucide-react';
 import { Dialog } from '@/components/ui';
 import { useUi } from '@/state/ui';
 import { notify } from '@/state/messages';
-import { useWorkspace } from '@/state/workspace';
 import { intervalLongLabel } from '@/core/time/interval';
 import { smoothingLabel, SMOOTHERS } from '@/core/transforms/smoothing';
 import { PRICE_SOURCE_LABEL } from '@/core/transforms/priceSource';
@@ -15,21 +14,22 @@ import { formatDateShort } from '@/render/format';
 import { useActiveMeta } from '../workspace/hooks';
 import { useDerivation } from '../workspace/useDerivation';
 import { getEngine } from '../workspace/engineRef';
+import { useChartView, useWindowUi } from '../workspace/window';
 
 export function ExportDialog() {
   const open = useUi((s) => s.exportOpen);
   const set = useUi((s) => s.set);
-  const stats = useUi((s) => s.stats);
-  const spec = useWorkspace((s) => s.spec);
+  const stats = useWindowUi((w) => w.stats);
+  const spec = useChartView();
   const meta = useActiveMeta();
   const dspec = useDerivation();
   const [busy, setBusy] = useState<string | null>(null);
-  if (!meta || !dspec) return null;
+  if (!meta || !dspec || !spec) return null;
 
   const base = `${meta.symbol}_${intervalLongLabel(dspec.interval).replace(/\s+/g, '')}_${spec.chartType}`;
   const settings = [
     spec.chartType === 'candle' ? 'Candles' : 'Line',
-    intervalLongLabel(dspec.interval) + (spec.chartType === 'line' && spec.line.step === 'auto' ? ' (auto)' : ''),
+    intervalLongLabel(dspec.interval) + (spec.interval === 'auto' ? ' (auto)' : ''),
     ...(spec.chartType === 'line' ? [PRICE_SOURCE_LABEL[spec.line.priceSource]] : []),
     ...(spec.chartType === 'line' && spec.line.smoothing.method !== 'none'
       ? [smoothingLabel(spec.line.smoothing) + (SMOOTHERS[spec.line.smoothing.method].causal ? '' : ' (centred, uses future values)')]

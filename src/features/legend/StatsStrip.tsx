@@ -2,11 +2,11 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { useUi } from '@/state/ui';
 import { formatDateShort, formatPct, formatPrice, formatSigned } from '@/render/format';
 import { cx } from '@/components/ui';
 import { useActiveMeta } from '../workspace/hooks';
 import { useDerivation } from '../workspace/useDerivation';
+import { useWindowUi } from '../workspace/window';
 import { intervalPerLabel } from '@/core/time/interval';
 
 function Stat({ label, value, sub, tone, title }: { label: string; value: string; sub?: string; tone?: number; title?: string }) {
@@ -22,7 +22,7 @@ function Stat({ label, value, sub, tone, title }: { label: string; value: string
 /** Light statistics for the visible range, complete bars only (design/04 §4). */
 export function StatsStrip() {
   const meta = useActiveMeta();
-  const stats = useUi((s) => s.stats);
+  const stats = useWindowUi((w) => w.stats);
   const dspec = useDerivation();
   const [open, setOpen] = useState(true);
   if (!meta) return null;

@@ -3,6 +3,7 @@ import { activeWindowId, patchWindow, windowState } from '@/state/windows';
 
 // The chart engine of each window, for toolbar actions (measure, export, keyboard).
 const engines = new Map<string, KlcEngine>();
+if (process.env.NODE_ENV !== 'production') (globalThis as unknown as { __fxEngines?: Map<string, KlcEngine> }).__fxEngines = engines;
 
 export function setEngine(windowId: string, e: KlcEngine | null): void {
   if (e) engines.set(windowId, e);
@@ -12,6 +13,11 @@ export function setEngine(windowId: string, e: KlcEngine | null): void {
 /** The engine of a window; the active window's by default. */
 export function getEngine(windowId: string = activeWindowId()): KlcEngine | null {
   return engines.get(windowId) ?? null;
+}
+
+/** Every window's engine, by window id. */
+export function allEngines(): [string, KlcEngine][] {
+  return [...engines];
 }
 
 /** Start or clear the measure tool in a window (the active one by default). */

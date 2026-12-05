@@ -19,7 +19,7 @@ Findings from building milestones 1.0–1.8, including the KLineChart spike item
 - KLineChart's built-in hotkeys are disabled (`hotkey: { enabled: false }`) so our shortcuts (05 §6) don't double-scroll.
 - The built-in `VOL` indicator with `calcParams: []` gives a plain volume pane without MA lines. No custom `FX_VOL` was needed.
 - `overrideYAxis({ paneId, name })` swaps the axis type (`normal` / `logarithm` / `percentage` / our `indexed100`).
-- The y-axis `percentage` type uses the first visible bar's `close` as base. In line mode with a non-close price source the base is the close, not the line value. This is minor; to revisit.
+- The y-axis `percentage` type uses the first visible bar's `close` as base. In line mode with a non-close price source the base is the close, not the line value. *Superseded:* replaced by our own `fxPercent` axis (spike 9.4 below).
 
 ## Deviations from the design
 
@@ -59,3 +59,32 @@ Known and left as is: `listDatasets` reads whole datasets from IndexedDB to list
 - Daily `t` is 05:00 UTC in winter (midnight New York), so the session is inferred as New York 00:00 and trading dates are correct.
 - Volume can be fractional (`151413318.848991`).
 - See the precision row above for sub-penny highs and lows.
+
+## Spike 9.4: compare mode on KLineChart (2026-12-04)
+
+Throwaway page with 10,000 daily bars: anchor candles plus 4 compare series (one with 5% random holes, one starting at bar 3,000), all in the price pane. KLineChart 10.1.0. The page was deleted after this write-up; the approach is described below.
+
+| Question (design/09 §11, 9.4) | Result |
+|---|---|
+| A custom indicator draws several aligned lines with crosshair values | **Works.** Compare values ride on each `KLineData` (the spike used `cmp: number[]`; the real version should carry columns from the worker's shared timeline, design/09 §6.3). The indicator has **no `figures`** and draws everything in `draw` (returns `true`). `createTooltipDataSource` returns one legend per series, `value (±x.x%)` or `—` at a hole; values matched the data exactly at a bar with a hole |
+| One y-axis per pane | **Wrong assumption: KLineChart 10.1 supports several y-axes per pane.** Public API: `chart.createYAxis({ paneId, id, position: 'left' })`, `removeYAxis`, `getYAxes`, and `yAxisId` on an indicator. A second axis on the left got its own range from that indicator's values only, and the percent axis on the right was unaffected. The plot narrows by the axis width (60 px). Ticks use the indicator's `precision` (default 4 decimals) |
+| Percent re-basing on scroll at 10k bars × 5 series | **Cheap.** Re-basing plus drawing 4 lines over ~1,930 on-screen bars (0.5 px bars): **p50 0.5 ms, p95 1.4 ms** per scroll or zoom step; worst single step 6.7 ms (likely GC). Measured by calling the axis `createRange` and the indicator `draw` directly at each step, because the browser pane was hidden and `requestAnimationFrame` paused, so whole frames could not be timed. KLineChart's own candle drawing is the same as today and not part of this |
+
+### How the percent axis works
+
+- A custom y-axis (`registerYAxis`) keeps values in **anchor-price units**, so KLineChart still draws the candles, and labels them as percent: `real = (value / base₀ − 1) × 100`, base₀ = anchor close at the first on-screen bar.
+- Its `createRange` widens KLineChart's default range (candles only, because the compare indicator has no figures) to include every compare series re-based to the same units: `y = base₀ × v / baseₖ`, baseₖ = series *k*'s first value on screen.
+- The indicator draws each series at `yAxis.convertToPixel(base₀ × v / baseₖ)`, so every line starts at the anchor's first candle (checked: all at the same pixel).
+- A series with no value at the left edge re-bases at its first value in view (checked with the series that starts at bar 3,000: `—` before, `0.0%` at its first bar).
+- Holes: the spike connects across them; the real version follows *show gaps* (design/09 §6.1).
+
+### Library findings
+
+- **`getVisibleRange().from/to` include a buffer of off-screen bars** (8 bars, 83 px to the left at 10 px bars). `realFrom/realTo` are the bars on screen (`realTo` runs past the data into the right margin; clamp it). After `scrollByDistance`, `realFrom/realTo` update at once but `from/to` only on the next layout. Re-basing must use `realFrom`, clamped to the data.
+- ⚠ **Existing bug found:** KLineChart's built-in `percentage` axis, and our `indexed100` axis copied from it, take the base at `from`, a bar off-screen. So today's "Percent from first visible bar" and "Indexed to 100" scales are measured from a bar slightly left of the edge. **Fixed** the same day: our own `fxPercent` axis and `indexed100` re-base at the first on-screen bar (`src/render/klc/onScreen.ts`), by its line value (the close for candles), which also settles the earlier note about non-close price sources. The visible range sent to range stats and the headline uses the on-screen bars too, so the axis's 0 % and the headline's change agree.
+- `chart.executeAction` (public) only handles `onCrosshairChange`; other actions such as `onPaneDrag` are fired by the internal store (`getChartStore().executeAction`). Useful for tests.
+- An indicator whose `figures` is empty adds nothing to the y-range; the axis `createRange` is the place to include values the indicator draws itself.
+
+### Follow-up in 9.5: edge bars
+
+Even `realFrom` counts a bar that is cut in half at the left edge (its centre off screen). Data reloads keep "the dates in view" by refitting them, so the cut bar was made room for each time and the view zoomed out by one bar per reload (measured: 56 → 57 → 58 … bars on each add or remove of a compare series; before the base fix it was 8 bars at a time). Bars now count as on screen only when their centre is (`visibleBars` in `register.ts`, `onScreenBars` with `centre`); the same rule is the base of re-based scales and the range of the stats, and the view stays put across reloads.

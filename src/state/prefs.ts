@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { AnnotationStyle, AnnotationTool } from '@/core/model/spec';
 
 export type ThemePref = 'system' | 'light' | 'dark';
 export type ColorConvention = 'greenUp' | 'redUp' | 'mono';
@@ -32,7 +33,13 @@ interface PrefsState {
   colorConvention: ColorConvention;
   uiScale: UiScale;
   locale: string;
+  /** Last style used per drawing tool (design/09 §8.1). */
+  drawStyles: Partial<Record<AnnotationTool, AnnotationStyle>>;
+  /** Snap drawing points to the bars' open, high, low or close. */
+  magnet: boolean;
   setTheme: (t: ThemePref) => void;
+  setDrawStyle: (tool: AnnotationTool, style: AnnotationStyle) => void;
+  setMagnet: (on: boolean) => void;
   setColorConvention: (c: ColorConvention) => void;
   setUiScale: (s: UiScale) => void;
 }
@@ -44,7 +51,11 @@ export const usePrefs = create<PrefsState>()(
       colorConvention: 'greenUp',
       uiScale: 'auto',
       locale: 'en-US',
+      drawStyles: {},
+      magnet: true,
       setTheme: (theme) => set({ theme }),
+      setDrawStyle: (tool, style) => set((s) => ({ drawStyles: { ...s.drawStyles, [tool]: style } })),
+      setMagnet: (magnet) => set({ magnet }),
       setColorConvention: (colorConvention) => set({ colorConvention }),
       setUiScale: (uiScale) => set({ uiScale }),
     }),

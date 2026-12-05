@@ -20,6 +20,7 @@ async function need(id: string): Promise<Dataset> {
 
 function transferablesOf(p: { [k: string]: unknown }): Transferable[] {
   return Object.values(p)
+    .flatMap((v) => (Array.isArray(v) ? v : [v]))
     .filter((v): v is ArrayBufferView => ArrayBuffer.isView(v))
     .map((v) => v.buffer as ArrayBuffer);
 }
@@ -63,9 +64,21 @@ const api: DataWorkerApi = {
     clearMemo(id);
     await deleteDataset(id);
   },
-  async page(spec, endBefore, maxBars) {
-    const d = derive(await need(spec.datasetId), spec);
-    const p = page(d, endBefore, maxBars);
+  async page(spec, endBefore, maxBars, compare) {
+    const ds = await need(spec.datasetId);
+    const d = derive(ds, spec);
+    // A compare series whose data is missing or can't be built at this interval shows nothing.
+    const series = await Promise.all(
+      (compare ?? []).map(async (c) => {
+        try {
+          const cds = await need(c.datasetId);
+          return { d: derive(cds, c), session: cds.meta.session };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const p = page(d, endBefore, maxBars, { session: ds.meta.session, series });
     return Comlink.transfer(p, transferablesOf(p as unknown as Record<string, unknown>));
   },
   async rangeInfo(spec, from, to) {

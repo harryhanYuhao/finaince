@@ -1,9 +1,10 @@
 // Derivation pipeline (design/02 §3): resample → price source → smoothing → page slice.
 // Runs inside the data worker; pure and synchronous so it is also testable in Node.
 
-import { BarFlag, type BarSeries, type Dataset, type Interval } from '@/core/model/types';
+import { BarFlag, type BarSeries, type Dataset, type Interval, type SessionSpec } from '@/core/model/types';
 import { derivationKey, type DerivationSpec } from '@/core/model/spec';
-import { resample } from '@/core/transforms/resample';
+import { calendarKey, resample } from '@/core/transforms/resample';
+import { intervalMs } from '@/core/time/interval';
 import { meanCloses, priceSource } from '@/core/transforms/priceSource';
 import { smooth } from '@/core/transforms/smoothing';
 import { rangeStats, type RangeStats } from '@/core/stats/rangeStats';
@@ -28,6 +29,8 @@ export interface RenderPage {
   line: Float64Array | null;
   smooth: Float64Array | null;
   flags: Uint8Array;
+  /** Values of other series at these bars (design/09 §6), NaN where a series has none. */
+  compare: Float64Array[] | null;
   hasOlder: boolean;
   approx: boolean;
   total: number;
@@ -37,8 +40,12 @@ const MEMO_LIMIT = 16;
 const memo = new Map<string, Derived>();
 
 export function clearMemo(datasetId?: string): void {
-  if (!datasetId) return memo.clear();
+  if (!datasetId) {
+    keyMemo.clear();
+    return memo.clear();
+  }
   for (const k of memo.keys()) if (k.includes(`"${datasetId}"`)) memo.delete(k);
+  for (const k of keyMemo.keys()) if (k.includes(`"${datasetId}"`)) keyMemo.delete(k);
 }
 
 export function derive(ds: Dataset, spec: DerivationSpec): Derived {
@@ -86,8 +93,60 @@ export function lowerBound(time: Float64Array, t: number): number {
   return lo;
 }
 
+/** Another series to show at the anchor's bars. */
+export interface CompareSource {
+  d: Derived;
+  session: SessionSpec;
+}
+
+/**
+ * Key that matches bars of different sources at the same interval (design/09 §6.1): the trading
+ * date bucket, in each series' own session, for daily and longer intervals; the absolute time
+ * bucket for intraday ones.
+ */
+export function alignKey(t: number, interval: Interval, session: SessionSpec): number {
+  if (interval.unit === 'minute' || interval.unit === 'hour') return Math.floor(t / intervalMs(interval));
+  return calendarKey(t, interval, session);
+}
+
+/** The value a compare series shows: smoothed line, else line, else close. */
+function compareValue(d: Derived, i: number): number {
+  const s = d.smooth?.[i];
+  if (s !== undefined && Number.isFinite(s)) return s;
+  return d.line ? d.line[i] : d.bars.close[i];
+}
+
+const keyMemo = new Map<string, Map<number, number>>();
+
+function valuesByKey(src: CompareSource, interval: Interval): Map<number, number> {
+  const memoKey = `${src.d.key}|${interval.unit}${interval.count}`;
+  let m = keyMemo.get(memoKey);
+  if (m) return m;
+  m = new Map();
+  const t = src.d.bars.time;
+  for (let i = 0; i < t.length; i++) {
+    const v = compareValue(src.d, i);
+    if (Number.isFinite(v)) m.set(alignKey(t[i], interval, src.session), v);
+  }
+  keyMemo.set(memoKey, m);
+  if (keyMemo.size > MEMO_LIMIT) keyMemo.delete(keyMemo.keys().next().value!);
+  return m;
+}
+
+/**
+ * Compare values at the anchor's bars `[start, end)`. The time axis is the anchor's: a compare
+ * value at a time the anchor has no bar is not shown, and nothing is filled in.
+ */
+export function alignCompare(anchor: Derived, session: SessionSpec, start: number, end: number, src: CompareSource): Float64Array {
+  const m = valuesByKey(src, anchor.interval);
+  const out = new Float64Array(end - start);
+  const t = anchor.bars.time;
+  for (let i = start; i < end; i++) out[i - start] = m.get(alignKey(t[i], anchor.interval, session)) ?? NaN;
+  return out;
+}
+
 /** Newest-first paging (design/02 §6): bars strictly before `endBefore`, at most `maxBars`. */
-export function page(d: Derived, endBefore: number | null, maxBars: number): RenderPage {
+export function page(d: Derived, endBefore: number | null, maxBars: number, align?: { session: SessionSpec; series: (CompareSource | null)[] }): RenderPage {
   const end = endBefore === null ? d.bars.length : lowerBound(d.bars.time, endBefore);
   const start = Math.max(0, end - maxBars);
   const b = d.bars;
@@ -102,6 +161,9 @@ export function page(d: Derived, endBefore: number | null, maxBars: number): Ren
     line: d.line ? d.line.slice(start, end) : null,
     smooth: d.smooth ? d.smooth.slice(start, end) : null,
     flags: b.flags.slice(start, end),
+    compare: align?.series.length
+      ? align.series.map((src) => (src ? alignCompare(d, align.session, start, end, src) : new Float64Array(end - start).fill(NaN)))
+      : null,
     hasOlder: start > 0,
     approx: d.approx,
     total: b.length,

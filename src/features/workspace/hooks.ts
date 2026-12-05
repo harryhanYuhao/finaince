@@ -46,3 +46,10 @@ export function useActiveMeta(): DatasetMeta | null {
   const id = useChartView()?.datasetId;
   return useDatasets((s) => (id ? (s.metas[id] ?? null) : null));
 }
+
+/** Datasets of this window's compare series, in `ChartView.compares` order; null where not loaded. */
+export function useCompareMetas(): (DatasetMeta | null)[] {
+  const view = useChartView();
+  const metas = useDatasets((s) => s.metas);
+  return useMemo(() => (view?.compares ?? []).map((c) => (c.datasetId ? (metas[c.datasetId] ?? null) : null)), [view?.compares, metas]);
+}

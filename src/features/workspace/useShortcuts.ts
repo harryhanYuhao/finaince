@@ -6,6 +6,8 @@ import { anchorOf } from '@/core/model/spec';
 import { useUi } from '@/state/ui';
 import { useDatasets } from '@/state/datasets';
 import { cancelMeasure, getEngine, toggleMeasure } from './engineRef';
+import { useDrawing } from '@/state/drawing';
+import { chooseTool, deleteSelected } from '../drawing/actions';
 
 /** Keyboard shortcuts (design/05 §6). Ignored while typing in inputs. */
 export function useShortcuts() {
@@ -48,7 +50,13 @@ export function useShortcuts() {
           if (hasData) toggleMeasure();
           break;
         case 'Escape':
-          if (!cancelMeasure() && ui.settingsOpen) ui.set({ settingsOpen: false });
+          if (useDrawing.getState().tool) chooseTool(null);
+          else if (!cancelMeasure() && ui.settingsOpen) ui.set({ settingsOpen: false });
+          break;
+        case 'Delete':
+        case 'Backspace':
+          if (!deleteSelected()) return;
+          e.preventDefault();
           break;
         case '/':
           e.preventDefault();

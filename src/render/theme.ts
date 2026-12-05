@@ -17,6 +17,8 @@ export interface ChartTheme {
   neutral: string;
   accent: string;
   accentSoft: string;
+  /** Colours of added series, tokens `accent.2`…`accent.6` (design/09 §5.1). */
+  series: string[];
   ghost: string;
   gap: string;
   font: string;
@@ -38,6 +40,7 @@ const BASE: Record<ThemeName, Omit<ChartTheme, 'up' | 'down' | 'scale'>> = {
     neutral: '#8B8F98',
     accent: '#3D5AFE',
     accentSoft: 'rgba(61, 90, 254, 0.14)',
+    series: ['#D97706', '#8E44AD', '#0891B2', '#DB2777', '#65A30D'],
     ghost: 'rgba(107, 111, 120, 0.45)',
     gap: '#B8892B',
     font: FONT,
@@ -53,6 +56,7 @@ const BASE: Record<ThemeName, Omit<ChartTheme, 'up' | 'down' | 'scale'>> = {
     neutral: '#7A808B',
     accent: '#7C8CFF',
     accentSoft: 'rgba(124, 140, 255, 0.18)',
+    series: ['#F59E0B', '#B57EDC', '#22B8CF', '#F06BA8', '#8BC34A'],
     ghost: 'rgba(139, 145, 156, 0.5)',
     gap: '#D9A441',
     font: FONT,
@@ -78,4 +82,13 @@ export function withAlpha(hex: string, alpha: number): string {
   const g = parseInt(hex.slice(3, 5), 16);
   const b = parseInt(hex.slice(5, 7), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** A colour token (`'accent.1'`…`'accent.6'`, `'up'`, `'down'`) or a literal colour, for this theme. */
+export function resolveColor(token: string, theme: ChartTheme): string {
+  if (token === 'up' || token === 'down') return theme[token];
+  const m = /^accent\.(\d)$/.exec(token);
+  if (!m) return token;
+  const n = Number(m[1]);
+  return n <= 1 ? theme.accent : (theme.series[n - 2] ?? theme.accent);
 }

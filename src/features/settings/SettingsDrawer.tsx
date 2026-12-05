@@ -97,6 +97,7 @@ export function SettingsDrawer() {
   const per = dspec ? intervalPerLabel(dspec.interval) : 'point';
   const pointsLabel = (n: number) => `≈ ${n} ${dspec ? (dspec.interval.count * n === 1 ? dspec.interval.unit : `${dspec.interval.unit}s`) : 'points'}`;
   const logBlocked = meta.report.notes.some((n) => n.code === 'non-positive');
+  const comparing = spec.compares.some((c) => c.paneIndex === 0);
 
   return (
     <aside aria-label="Chart settings" className="animate-drawer flex h-full w-full flex-col overflow-y-auto border-l border-line bg-surface sm:w-[20rem]">
@@ -311,14 +312,17 @@ export function SettingsDrawer() {
       )}
 
       <Section title="Scale & volume">
-        <Field label="Price scale">
+        <Field
+          label="Price scale"
+          hint={comparing ? 'Comparing series: percent from the first bar on screen, or indexed to 100. Linear and log return when nothing is compared in this pane.' : undefined}
+        >
           <Select
             label="Price scale"
             value={spec.scale}
             onChange={(v) => update((s, w) => setScale(w as WindowSpec, s.id, v))}
             options={[
-              { value: 'linear', label: 'Linear' },
-              { value: 'log', label: logBlocked ? 'Logarithmic (needs prices > 0)' : 'Logarithmic', disabled: logBlocked },
+              { value: 'linear', label: 'Linear', disabled: comparing },
+              { value: 'log', label: logBlocked ? 'Logarithmic (needs prices > 0)' : 'Logarithmic', disabled: logBlocked || comparing },
               { value: 'percent', label: 'Percent from first visible bar' },
               { value: 'indexed100', label: 'Indexed to 100 at first visible bar' },
             ]}

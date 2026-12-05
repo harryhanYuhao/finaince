@@ -19,6 +19,7 @@ import { sourceOf } from '@/sources/registry';
 import { WorkspaceMenu } from '../workspaces/WorkspaceMenu';
 import { toggleMeasure } from '../workspace/engineRef';
 import { useWindowUi } from '../workspace/window';
+import { LayoutMenu } from '../workspace/LayoutMenu';
 
 export function AppBar() {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -119,10 +120,13 @@ export function AppBar() {
           <Redo2 className="size-[1rem]" />
         </IconButton>
       </div>
+      <LayoutMenu disabled={!meta} />
+      {/* On wider screens measuring is in the drawing toolbar (design/09 §8.1). */}
       <IconButton
         label={measuring ? 'Clear measurement (M)' : 'Measure: click two points (M)'}
         active={measuring}
         disabled={!meta}
+        className="md:hidden"
         onClick={() => toggleMeasure()}
       >
         <Ruler className="size-[1rem]" />

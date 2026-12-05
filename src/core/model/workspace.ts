@@ -147,6 +147,8 @@ export function normaliseWindow(raw: unknown): WindowSpec {
     panes: kept.length ? kept : base.panes,
     annotations: (Array.isArray(v.annotations) ? v.annotations : []).flatMap((a) => parseAnnotation(a) ?? []),
   };
+  // Drawings must be in a pane of this window.
+  w.annotations = w.annotations.filter((an) => w.panes.some((p) => p.id === an.paneId));
   // Kept panes always hold a price series (volume needs one to follow), so every window has an
   // anchor for its time axis (design/09 §5.2); a window with nothing valid gets the defaults.
   return w;

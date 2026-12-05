@@ -19,6 +19,12 @@ export interface WindowRuntime {
   /** Effective derivation of the chart (resolved interval/step), published by ChartHost. */
   derivation: DerivationSpec | null;
   lastBar: HoverBar | null;
+  /** Compare series that can't be re-based in view: values ≤ 0 (design/09 §7.3). */
+  compareIssues: string[];
+  /** On-screen size of the window, for split limits (design/09 §2.1). */
+  size: { width: number; height: number } | null;
+  /** "Hide all" drawings (design/09 §8.1); not saved. */
+  drawingsHidden: boolean;
 }
 
 export const EMPTY_WINDOW: WindowRuntime = {
@@ -30,6 +36,9 @@ export const EMPTY_WINDOW: WindowRuntime = {
   measuring: false,
   derivation: null,
   lastBar: null,
+  compareIssues: [],
+  size: null,
+  drawingsHidden: false,
 };
 
 /** Window id used before a workspace is open. */
@@ -39,7 +48,10 @@ interface WindowsState {
   /** The window that workspace-wide controls (settings, shortcuts, export, headline) act on. */
   activeId: string;
   byId: Record<string, WindowRuntime>;
+  /** A window temporarily filling the canvas; not saved (design/09 §2.1). */
+  maximised: string | null;
   setActive: (id: string) => void;
+  setMaximised: (id: string | null) => void;
   patch: (id: string, patch: Partial<WindowRuntime>) => void;
   /** Forget a window's state, e.g. when another workspace opens. */
   remove: (id: string) => void;
@@ -48,7 +60,9 @@ interface WindowsState {
 export const useWindows = create<WindowsState>()((set) => ({
   activeId: DEFAULT_WINDOW_ID,
   byId: {},
-  setActive: (id) => set({ activeId: id }),
+  maximised: null,
+  setActive: (id) => set((s) => (s.activeId === id ? s : { activeId: id })),
+  setMaximised: (id) => set({ maximised: id }),
   patch: (id, patch) => set((s) => ({ byId: { ...s.byId, [id]: { ...(s.byId[id] ?? EMPTY_WINDOW), ...patch } } })),
   remove: (id) =>
     set((s) => {

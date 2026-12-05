@@ -6,22 +6,19 @@ import { useUi } from '@/state/ui';
 import { AppBar } from '../toolbar/AppBar';
 import { Headline } from '../toolbar/Headline';
 import { RangeBar } from '../toolbar/RangeBar';
-import { Legend } from '../legend/Legend';
 import { StatsStrip } from '../legend/StatsStrip';
 import { SettingsDrawer } from '../settings/SettingsDrawer';
 import { DataNotesDialog, DataProblem, DropOverlay, EmptyState, MappingDialog } from '../data-import/ImportUi';
 import { ExportDialog } from '../export/ExportDialog';
 import { MassiveDialog } from '../data-import/MassiveDialog';
-import { ChartHost } from './ChartHost';
-import { OverviewStrip } from './OverviewStrip';
 import { MessageStack } from '../messages/Messages';
-import { ChartSettingsButton } from '../settings/ChartSettingsButton';
 import { useActiveMeta, useThemeName } from './hooks';
 import { useShortcuts } from './useShortcuts';
 import { useFreshness } from './useFreshness';
 import { enterChartTool } from '../workspaces/actions';
-import { useWindows } from '@/state/windows';
-import { WindowProvider, useWindowUi } from './window';
+import { useWorkspace } from '@/state/workspace';
+import { LayoutView } from './LayoutView';
+import { DrawingToolbar, TextDialog } from '../drawing/DrawingToolbar';
 
 export default function Workspace() {
   useThemeName();
@@ -29,7 +26,7 @@ export default function Workspace() {
   const meta = useActiveMeta();
   const status = useDatasets((s) => s.status);
   const settingsOpen = useUi((s) => s.settingsOpen);
-  const windowId = useWindows((s) => s.activeId);
+  const several = useWorkspace((s) => s.content.windows.length > 1);
   const dataProblem = useUi((s) => s.dataProblem);
 
   useFreshness(meta);
@@ -47,11 +44,13 @@ export default function Workspace() {
             <>
               <div className="shrink-0 space-y-2 px-3 pb-2 pt-3 sm:px-4">
                 <Headline />
-                <RangeBar />
+                {/* With several windows each has its own time frame and interval in its header. */}
+                {!several && <RangeBar />}
               </div>
-              <WindowProvider key={windowId} id={windowId}>
-                <ChartWindow />
-              </WindowProvider>
+              <div className="flex min-h-0 flex-1">
+                <DrawingToolbar />
+                <LayoutView />
+              </div>
               <StatsStrip />
             </>
           ) : dataProblem ? (
@@ -73,27 +72,9 @@ export default function Workspace() {
       <DataNotesDialog />
       <ExportDialog />
       <MassiveDialog />
+      <TextDialog />
       <MessageStack />
     </div>
   );
 }
 
-/** One chart window (design/09 §3): the chart, its legend and overview strip. */
-function ChartWindow() {
-  const loading = useWindowUi((w) => w.loading);
-  return (
-    <>
-      <div className="relative min-h-[15rem] flex-1 border-t border-line">
-        {loading && (
-          <div className="absolute inset-x-0 top-0 z-20 h-0.5 overflow-hidden">
-            <div className="animate-progress h-full w-1/3 bg-accent" />
-          </div>
-        )}
-        <ChartHost />
-        <Legend />
-        <ChartSettingsButton />
-      </div>
-      <OverviewStrip />
-    </>
-  );
-}

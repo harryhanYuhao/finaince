@@ -27,7 +27,8 @@ export interface DataWorkerApi {
   restore(id: string): Promise<DatasetMeta | null>;
   listCached(): Promise<DatasetMeta[]>;
   remove(id: string): Promise<void>;
-  page(spec: DerivationSpec, endBefore: number | null, maxBars: number): Promise<RenderPage>;
+  /** A page of the anchor's bars, with each compare series' values at those bars (design/09 §6.3). */
+  page(spec: DerivationSpec, endBefore: number | null, maxBars: number, compare?: DerivationSpec[]): Promise<RenderPage>;
   rangeInfo(spec: DerivationSpec, from: number, to: number): Promise<RangeInfo>;
   stats(spec: DerivationSpec, from: number, to: number): Promise<RangeStats | null>;
   exportCsv(spec: DerivationSpec): Promise<string>;

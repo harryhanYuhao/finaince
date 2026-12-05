@@ -3,7 +3,7 @@
 
 import { dispose, init, type Chart, type DataLoader, type KLineData, type Period } from 'klinecharts';
 import { BarFlag, type DatasetMeta, type TimeRange } from '@/core/model/types';
-import { derivationKey, type ChartView, type DerivationSpec } from '@/core/model/spec';
+import { derivationKey, paneShares, type AnnotationStyle, type AnnotationTool, type ChartView, type DerivationSpec, type WindowSpec } from '@/core/model/spec';
 import { intervalMs } from '@/core/time/interval';
 import { CANDLE_MIN_READABLE_PX, LINE_MIN_SLOT_PX, MAX_BAR_SPACE_PX } from '@/pipeline/resolve';
 import type { RenderPage } from '@/pipeline/derive';
@@ -11,18 +11,22 @@ import { dataWorker } from '@/workers/client';
 import type { HoverBar } from '../events';
 import { formatBarTime, zoneFor } from '../format';
 import type { ChartTheme } from '../theme';
-import { FX_GAP, FX_LINE, FX_MEASURE, INDEXED_100, registerKlcExtensions, type FxLineExtend } from './register';
+import { FX_COMPARE, FX_GAP, FX_LINE, FX_MEASURE, FX_PERCENT, FX_SERIES, FX_TEXT, INDEXED_100, cmpAt, rebase, registerKlcExtensions, visibleBars, type FxCompareExtend, type FxLineExtend, type FxTextExtend } from './register';
 import { buildStyles } from './styles';
-import { withAlpha } from '../theme';
+import { resolveColor, withAlpha } from '../theme';
 
 const CANDLE_PANE = 'candle_pane';
-const VOL_PANE = 'fx_vol_pane';
+const MIN_PANE_PX = 40;
+/** How long a divider must rest before its new heights are reported. */
+const PANE_DRAG_SETTLE_MS = 250;
 const PAGE_SIZE = 20_000;
 const OLDER_PAGE = 5_000;
 const RIGHT_OFFSET_PX = 24;
 
 export interface EngineInput {
   spec: ChartView;
+  /** The window's panes and series (design/09 §4); `spec` is its main series. */
+  window: WindowSpec;
   meta: DatasetMeta;
   theme: ChartTheme;
   dspec: DerivationSpec;
@@ -30,6 +34,16 @@ export interface EngineInput {
   range: TimeRange;
   /** Increments when the user re-selects the same time frame, forcing a re-show. */
   rangeNonce: number;
+  /** Derivations of `spec.compares`, same order; null when one can't be shown (design/09 §6). */
+  compareSpecs: (DerivationSpec | null)[];
+  /** "Hide all" drawings of this window (design/09 §8.1); not saved. */
+  drawingsHidden: boolean;
+}
+
+/** A drawing's points as KLineChart wants them. */
+export interface DrawnPoint {
+  time: number;
+  value: number;
 }
 
 export interface EngineCallbacks {
@@ -38,8 +52,56 @@ export interface EngineCallbacks {
   onOverflow: (info: { shown: number; total: number } | null) => void;
   onError: (message: string) => void;
   onLastBar: (bar: HoverBar | null) => void;
-  /** The bar under the crosshair, or null when it leaves the chart. Fires on every mouse move. */
-  onHover: (bar: HoverBar | null) => void;
+  /**
+   * The bar under the crosshair, or null when it leaves the chart. Fires on every mouse move.
+   * `linked` is true when another window's crosshair put it there (design/09 §2.3).
+   */
+  onHover: (bar: HoverBar | null, linked?: boolean) => void;
+  /** The user dragged a pane divider: pane heights in px, by spec pane id. */
+  onPaneHeights: (heights: Record<string, number>) => void;
+  /** Compare series that can't be re-based in view (values ≤ 0), by series id. */
+  onCompareIssues: (seriesIds: string[]) => void;
+  /** A saved drawing was dragged to new points (design/09 §8.2). */
+  onAnnotationMoved: (id: string, points: DrawnPoint[]) => void;
+  /** A drawing was selected, or the selection cleared (null). */
+  onAnnotationSelected: (id: string | null) => void;
+  /** A text or note was double-clicked, to edit its text. */
+  onAnnotationEdit: (id: string) => void;
+}
+
+/** KLineChart overlay per drawing tool (design/09 §8.1). */
+const OVERLAY: Record<AnnotationTool, string> = {
+  segment: 'segment',
+  ray: 'rayLine',
+  hline: 'horizontalStraightLine',
+  vline: 'verticalStraightLine',
+  channel: 'priceChannelLine',
+  fib: 'fibonacciLine',
+  text: FX_TEXT,
+  note: FX_TEXT,
+};
+
+function overlayStyles(tool: AnnotationTool, style: AnnotationStyle, theme: ChartTheme) {
+  const color = resolveColor(style.color, theme);
+  const dashed = style.dash !== 'solid';
+  const line = { color, size: style.width, style: dashed ? ('dashed' as const) : ('solid' as const), dashedValue: style.dash === 'dot' ? [2, 3] : [6, 4] };
+  return {
+    line,
+    point: { color, borderColor: color, activeColor: color, activeBorderColor: color },
+    polygon: { color: withAlpha(color, 0.08) },
+    text: { color, size: Math.round(11 * theme.scale) },
+    // Fibonacci levels are labelled; the fill between channel lines stays faint.
+    ...(tool === 'fib' ? { text: { color, size: Math.round(11 * theme.scale), backgroundColor: 'transparent' } } : {}),
+  };
+}
+
+function textExtend(tool: AnnotationTool, style: AnnotationStyle, text: string | undefined, theme: ChartTheme): FxTextExtend | undefined {
+  if (tool !== 'text' && tool !== 'note') return undefined;
+  return { text: text ?? '', note: tool === 'note', color: resolveColor(style.color, theme), onColor: theme.bg, scale: theme.scale };
+}
+
+function toPoints(points: { timestamp?: number; value?: number }[]): DrawnPoint[] {
+  return points.filter((p) => p.timestamp !== undefined && p.value !== undefined).map((p) => ({ time: p.timestamp!, value: p.value! }));
 }
 
 function toKLineData(p: RenderPage): KLineData[] {
@@ -55,6 +117,7 @@ function toKLineData(p: RenderPage): KLineData[] {
       line: p.line ? p.line[i] : p.close[i],
       smooth: p.smooth && Number.isFinite(p.smooth[i]) ? p.smooth[i] : null,
       flags: p.flags[i],
+      cmp: p.compare ? p.compare.map((c) => c[i]) : undefined,
     };
   }
   return out;
@@ -82,7 +145,9 @@ export class KlcEngine {
     dkey: '',
     styleKey: '',
     scale: '',
-    volume: '',
+    panes: '',
+    heights: '',
+    compare: '',
     zone: '',
     formatKey: '',
     lineKey: '',
@@ -98,6 +163,18 @@ export class KlcEngine {
   private visible: TimeRange | null = null;
   private visibleTimer: ReturnType<typeof setTimeout> | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  /** KLineChart pane id → spec pane id, for the panes we created (not the price pane). */
+  private extraPanes = new Map<string, string>();
+  private dragTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What each extra pane shows, to rebuild it when that changes. */
+  private paneKeys = new Map<string, string>();
+  /** Column of `KLineData.cmp` for each of `spec.compares`, -1 when not loaded. */
+  private compareCols: number[] = [];
+  private lastIssues = '';
+  /** Saved drawings shown: id → what was applied (all but the points). */
+  private annotationKeys = new Map<string, string>();
+  /** The overlay being drawn with a tool, until it is finished or cancelled. */
+  private pendingDraw: string | null = null;
 
   constructor(private cb: EngineCallbacks) {}
 
@@ -127,8 +204,14 @@ export class KlcEngine {
       this.cb.onHover(this.toHover(chart.getDataList(), c.dataIndex ?? -1, k));
     });
     chart.subscribeAction('onVisibleRangeChange', () => this.scheduleVisibleRange());
+    chart.subscribeAction('onPaneDrag', () => this.schedulePaneHeights());
     el.addEventListener('mouseleave', this.onMouseLeave);
-    this.resizeObserver = new ResizeObserver(() => chart.resize());
+    this.resizeObserver = new ResizeObserver(() => {
+      chart.resize();
+      // Heights are shares of the window: re-apply them for the new size.
+      this.applied.heights = '';
+      this.applyHeights();
+    });
     this.resizeObserver.observe(el);
     chart.setDataLoader(this.loader);
   }
@@ -137,6 +220,7 @@ export class KlcEngine {
     this.resizeObserver?.disconnect();
     this.el?.removeEventListener('mouseleave', this.onMouseLeave);
     if (this.visibleTimer) clearTimeout(this.visibleTimer);
+    if (this.dragTimer) clearTimeout(this.dragTimer);
     if (this.el) dispose(this.el);
     this.chart = null;
     this.el = null;
@@ -158,6 +242,7 @@ export class KlcEngine {
       smooth: (k.smooth as number | null | undefined) ?? null,
       flags: (k.flags as number | undefined) ?? BarFlag.Complete,
       prevClose: prev ? ((isLine ? (prev.line as number) : prev.close) ?? null) : null,
+      compare: this.compareAt(k),
     };
   }
 
@@ -187,7 +272,8 @@ export class KlcEngine {
           this.initMinTime = null;
         }
         // 'forward' = older data in KLineChart v10; `timestamp` is the oldest loaded bar.
-        const p = await worker.page(dspec, type === 'forward' ? timestamp : null, maxBars);
+        const compare = input.compareSpecs.filter((c): c is DerivationSpec => c !== null);
+        const p = await worker.page(dspec, type === 'forward' ? timestamp : null, maxBars, compare);
         if (gen !== this.generation) return; // superseded; the newer reset already restarted loading
         const data = toKLineData(p);
         if (type === 'init') this.hasOlder = p.hasOlder;
@@ -260,7 +346,7 @@ export class KlcEngine {
       chart.setStyles(buildStyles(theme, spec));
     }
 
-    const scaleName = { linear: 'normal', log: 'logarithm', percent: 'percentage', indexed100: INDEXED_100 }[spec.scale];
+    const scaleName = { linear: 'normal', log: 'logarithm', percent: FX_PERCENT, indexed100: INDEXED_100 }[spec.scale];
     const logOk = !meta.report.notes.some((n) => n.code === 'non-positive');
     const finalScale = scaleName === 'logarithm' && !logOk ? 'normal' : scaleName;
     if (finalScale !== this.applied.scale) {
@@ -268,10 +354,15 @@ export class KlcEngine {
       chart.overrideYAxis({ paneId: CANDLE_PANE, name: finalScale });
     }
 
-    this.applyVolume(spec, meta);
+    let col = 0;
+    this.compareCols = input.compareSpecs.map((c) => (c ? col++ : -1));
+    this.applyPanes(input.window, meta, theme);
+    this.applyHeights();
     this.applyLineIndicator(spec, theme);
+    this.applyCompare(spec, theme);
+    this.applyAnnotations(input.window, theme, input.drawingsHidden);
 
-    const dkey = derivationKey(dspec);
+    const dkey = derivationKey(dspec) + JSON.stringify(input.compareSpecs.map((c) => c && derivationKey(c)));
     const rangeKey = JSON.stringify([spec.timeFrame, input.rangeNonce]);
     const dataKey = `${meta.id}:${meta.importedAt}`;
     if (dkey !== this.applied.dkey || meta.id !== this.applied.datasetId || dataKey !== this.applied.dataKey) {
@@ -298,21 +389,247 @@ export class KlcEngine {
     }
   }
 
-  private applyVolume(spec: ChartView, meta: DatasetMeta): void {
+  /** KLineChart pane id of a spec pane: the first pane is KLineChart's price pane. */
+  private klcPaneId(w: WindowSpec, index: number): string {
+    return index === 0 ? CANDLE_PANE : `fx_${w.panes[index].id}`;
+  }
+
+  /**
+   * Create and remove KLineChart panes to match the window's panes (design/09 §4). Panes after the
+   * first hold volume today; volume of data without volume draws nothing, so its pane is left out.
+   */
+  /**
+   * Create and remove KLineChart panes to match the window's panes (design/09 §4): volume, or a
+   * series moved to its own pane. Volume of data without volume draws nothing, so its pane is left out.
+   */
+  private applyPanes(w: WindowSpec, meta: DatasetMeta, theme: ChartTheme): void {
     const chart = this.chart!;
-    const mode = meta.volumeKind === 'none' ? 'off' : spec.volume;
-    if (mode === this.applied.volume) return;
-    const had = this.applied.volume !== '' && this.applied.volume !== 'off';
-    this.applied.volume = mode;
-    if (mode === 'off') {
-      if (had) chart.removeIndicator({ paneId: VOL_PANE });
+    type Want = { specId: string; key: string; log: boolean; create: () => void };
+    const want = new Map<string, Want>();
+    const compares = this.input?.spec.compares ?? [];
+    w.panes.forEach((p, i) => {
+      if (i === 0) return;
+      const id = this.klcPaneId(w, i);
+      const price = p.series.find((s) => s.kind === 'price');
+      const vol = p.series.find((s) => s.kind === 'volume');
+      if (price) {
+        const col = this.compareCols[compares.findIndex((c) => c.id === price.id)] ?? -1;
+        if (col < 0) return;
+        const color = resolveColor(price.color, theme);
+        want.set(id, {
+          specId: p.id,
+          key: JSON.stringify(['series', col, color]),
+          log: p.scale.log,
+          create: () =>
+            chart.createIndicator({ name: FX_SERIES, paneId: id, shortName: '', extendData: { col }, styles: { lines: [{ color, size: Math.max(1, theme.scale * 1.5) }] } }, false),
+        });
+      } else if (vol?.kind === 'volume' && meta.volumeKind !== 'none') {
+        want.set(id, {
+          specId: p.id,
+          key: 'volume',
+          log: vol.log,
+          create: () => chart.createIndicator({ name: 'VOL', calcParams: [], paneId: id, shortName: 'Volume' }, false),
+        });
+      }
+    });
+    const key = JSON.stringify([...want].map(([id, x]) => [id, x.key, x.log]));
+    if (key === this.applied.panes) return;
+    this.applied.panes = key;
+    for (const id of [...this.extraPanes.keys()]) {
+      if (!want.has(id)) {
+        chart.removeIndicator({ paneId: id });
+        this.extraPanes.delete(id);
+        this.paneKeys.delete(id);
+      }
+    }
+    // A pane removed or rebuilt loses its drawings in KLineChart: apply them again.
+    this.annotationKeys.clear();
+    chart.removeOverlay({ groupId: 'fx-annotations' });
+    let order = 1;
+    for (const [id, x] of want) {
+      if (this.paneKeys.get(id) !== x.key) {
+        if (this.extraPanes.has(id)) chart.removeIndicator({ paneId: id });
+        x.create();
+        chart.setPaneOptions({ id, minHeight: MIN_PANE_PX });
+        this.extraPanes.set(id, x.specId);
+        this.paneKeys.set(id, x.key);
+      }
+      chart.setPaneOptions({ id, order: order++ });
+      chart.overrideYAxis({ paneId: id, name: x.log ? 'logarithm' : 'normal' });
+    }
+    this.applied.heights = '';
+  }
+
+  /** Spec pane id of a KLineChart pane, for drawings. */
+  private specPaneId(klcPaneId: string): string | null {
+    const w = this.input?.window;
+    if (!w) return null;
+    return klcPaneId === CANDLE_PANE ? (w.panes[0]?.id ?? null) : (this.extraPanes.get(klcPaneId) ?? null);
+  }
+
+  /**
+   * Saved drawings as KLineChart overlays (design/09 §8.2). Points are in the pane's own units:
+   * in the price pane that is the anchor's price, which the percent and indexed axes only relabel,
+   * so a drawing stays on the same prices when the scale changes.
+   */
+  private applyAnnotations(w: WindowSpec, theme: ChartTheme, hidden: boolean): void {
+    const chart = this.chart!;
+    const shown = new Set<string>();
+    for (const a of w.annotations) {
+      const i = w.panes.findIndex((p) => p.id === a.paneId);
+      const paneId = i < 0 ? null : this.klcPaneId(w, i);
+      if (!paneId || (i > 0 && !this.extraPanes.has(paneId))) continue;
+      shown.add(a.id);
+      const styles = overlayStyles(a.tool, a.style, theme);
+      const extendData = textExtend(a.tool, a.style, a.text, theme);
+      const points = a.points.map((p) => ({ timestamp: p.time, value: p.value }));
+      const key = JSON.stringify([a.tool, paneId, styles, extendData, a.locked, hidden]);
+      if (this.annotationKeys.get(a.id) === key) {
+        // Only the points can differ: after a drag (already there) or an undo of one.
+        const cur = chart.getOverlays({ id: a.id })[0];
+        if (cur && JSON.stringify(toPoints(cur.points)) !== JSON.stringify(a.points)) chart.overrideOverlay({ id: a.id, points });
+        continue;
+      }
+      if (this.annotationKeys.has(a.id)) chart.removeOverlay({ id: a.id });
+      chart.createOverlay({
+        id: a.id,
+        groupId: 'fx-annotations',
+        name: OVERLAY[a.tool],
+        paneId,
+        points,
+        lock: a.locked,
+        visible: !hidden,
+        styles,
+        extendData,
+        onPressedMoveEnd: ({ overlay }) => this.cb.onAnnotationMoved(a.id, toPoints(overlay.points)),
+        onSelected: () => this.cb.onAnnotationSelected(a.id),
+        onDeselected: () => this.cb.onAnnotationSelected(null),
+        onDoubleClick: () => this.cb.onAnnotationEdit(a.id),
+      });
+      this.annotationKeys.set(a.id, key);
+    }
+    for (const id of [...this.annotationKeys.keys()]) {
+      if (!shown.has(id)) {
+        chart.removeOverlay({ id });
+        this.annotationKeys.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Arm a drawing tool (design/09 §8.1): the next clicks in this chart draw it, in the pane
+   * clicked. `done` gets the pane and points; the drawing is then saved and shown from the spec.
+   */
+  startDrawing(tool: AnnotationTool, style: AnnotationStyle, magnet: boolean, done: (paneId: string, points: DrawnPoint[]) => void): void {
+    const chart = this.chart;
+    const theme = this.input?.theme;
+    if (!chart || !theme) return;
+    this.cancelDrawing();
+    this.pendingDraw = chart.createOverlay({
+      name: OVERLAY[tool],
+      mode: magnet ? 'weak_magnet' : 'normal',
+      styles: overlayStyles(tool, style, theme),
+      extendData: textExtend(tool, style, '', theme),
+      onDrawEnd: ({ overlay }) => {
+        const points = toPoints(overlay.points);
+        const paneId = this.specPaneId(overlay.paneId);
+        this.pendingDraw = null;
+        // Not inside KLineChart's own callback: it is still using the overlay.
+        setTimeout(() => chart.removeOverlay({ id: overlay.id }), 0);
+        if (paneId && points.length) done(paneId, points);
+      },
+    }) as string | null;
+  }
+
+  cancelDrawing(): void {
+    if (this.pendingDraw) this.chart?.removeOverlay({ id: this.pendingDraw });
+    this.pendingDraw = null;
+  }
+
+  /** Compare lines in the price pane (design/09 §5), re-based by the percent or indexed axis. */
+  private applyCompare(spec: ChartView, theme: ChartTheme): void {
+    const chart = this.chart!;
+    const series = spec.compares
+      .map((c, k) => ({ id: c.id, col: this.compareCols[k] ?? -1, color: resolveColor(c.color, theme), pane: c.paneIndex }))
+      .filter((c) => c.pane === 0 && c.col >= 0)
+      .map(({ id, col, color }) => ({ id, col, color }));
+    const width = Math.max(1, theme.scale * 1.5);
+    const key = series.length ? JSON.stringify([series, width]) : 'off';
+    if (key === this.applied.compare) return;
+    const had = this.applied.compare !== '' && this.applied.compare !== 'off';
+    this.applied.compare = key;
+    if (!series.length) {
+      if (had) chart.removeIndicator({ name: FX_COMPARE });
+      this.reportIssues([]);
       return;
     }
-    if (!had) {
-      chart.createIndicator({ name: 'VOL', calcParams: [], paneId: VOL_PANE, shortName: 'Volume' }, false);
-      chart.setPaneOptions({ id: VOL_PANE, height: 90, minHeight: 40 });
-    }
-    chart.overrideYAxis({ paneId: VOL_PANE, name: mode === 'log' ? 'logarithm' : 'normal' });
+    // Issues of series that left the pane go now, not at the next redraw.
+    const ids = new Set(series.map((x) => x.id));
+    this.reportIssues(this.lastIssues ? this.lastIssues.split(',').filter((id) => ids.has(id)) : []);
+    const ext: FxCompareExtend = { series, width, onIssues: this.reportIssues };
+    if (had) chart.overrideIndicator({ name: FX_COMPARE, extendData: ext });
+    else chart.createIndicator({ name: FX_COMPARE, paneId: CANDLE_PANE, extendData: ext }, true);
+  }
+
+  private reportIssues = (ids: string[]) => {
+    const key = ids.join(',');
+    if (key === this.lastIssues) return;
+    this.lastIssues = key;
+    this.cb.onCompareIssues(ids);
+  };
+
+  /** Compare values at a bar, with % from each series' first value on screen. */
+  private compareAt(k: KLineData): HoverBar['compare'] {
+    const chart = this.chart;
+    const n = this.input?.spec.compares.length ?? 0;
+    if (!chart || !n) return [];
+    const cols = this.compareCols.slice(0, n);
+    const r = rebase(chart, cols);
+    const compares = this.input!.spec.compares;
+    return cols.map((col, i) => {
+      const value = col < 0 ? null : cmpAt(k, col);
+      // % only where the series is re-based: in the price pane, with positive values in view.
+      const base = compares[i].paneIndex === 0 && !r?.blocked[i] ? (r?.bases[i] ?? null) : null;
+      return { value, pct: value !== null && base ? (value / base - 1) * 100 : null };
+    });
+  }
+
+  /** Size the panes from their shares of the window; the price pane takes what is left. */
+  private applyHeights(): void {
+    const chart = this.chart;
+    const w = this.input?.window;
+    if (!chart || !w || this.extraPanes.size === 0) return;
+    const shares = paneShares(w);
+    const shown = w.panes.map((_, i) => ({ id: this.klcPaneId(w, i), share: shares[i] })).filter((p, i) => i === 0 || this.extraPanes.has(p.id));
+    // Measure the container, not the panes: after a resize KLineChart lays panes out later.
+    const total = (this.el?.clientHeight ?? 0) - (chart.getSize('x_axis_pane')?.height ?? 0);
+    if (total <= 0) return;
+    const key = JSON.stringify([total, shown]);
+    if (key === this.applied.heights) return;
+    this.applied.heights = key;
+    const shareSum = shown.reduce((a, p) => a + p.share, 0);
+    for (const p of shown.slice(1)) chart.setPaneOptions({ id: p.id, height: Math.max(MIN_PANE_PX, Math.round((p.share / shareSum) * total)) });
+  }
+
+  /** Report pane heights once a divider drag has settled (KLineChart reports every mouse move). */
+  private schedulePaneHeights(): void {
+    if (this.dragTimer) clearTimeout(this.dragTimer);
+    this.dragTimer = setTimeout(() => {
+      this.dragTimer = null;
+      const chart = this.chart;
+      const w = this.input?.window;
+      if (!chart || !w) return;
+      const heights: Record<string, number> = {};
+      w.panes.forEach((p, i) => {
+        const id = this.klcPaneId(w, i);
+        if (i === 0 || this.extraPanes.has(id)) heights[p.id] = chart.getSize(id)?.height ?? 0;
+      });
+      // Panes that aren't drawn (volume of data without volume) keep their stored share.
+      const drawnPx = Object.values(heights).reduce((a, b) => a + b, 0);
+      const drawnShare = w.panes.filter((p) => p.id in heights).reduce((a, p) => a + p.height, 0) || 1;
+      for (const p of w.panes) if (!(p.id in heights)) heights[p.id] = (p.height / drawnShare) * drawnPx;
+      this.cb.onPaneHeights(heights);
+    }, PANE_DRAG_SETTLE_MS);
   }
 
   private applyLineIndicator(spec: ChartView, theme: ChartTheme): void {
@@ -403,8 +720,8 @@ export class KlcEngine {
     if (animate) {
       setTimeout(() => {
         if (this.chart !== chart || chart.getDataList() !== list) return;
-        const vr = chart.getVisibleRange();
-        if (b < vr.from || b >= vr.to) scroll();
+        const bars = visibleBars(chart);
+        if (!bars || b < bars.first || b > bars.last) scroll();
       }, 400);
     }
   }
@@ -416,13 +733,33 @@ export class KlcEngine {
       if (!chart) return;
       const list = chart.getDataList();
       if (!list.length) return;
-      const vr = chart.getVisibleRange();
-      const from = list[Math.max(0, Math.min(list.length - 1, vr.from))]?.timestamp;
-      const to = list[Math.max(0, Math.min(list.length - 1, vr.to - 1))]?.timestamp;
-      if (from === undefined || to === undefined) return;
+      // The bars on screen: stats and "change vs. start of view" use the same base as the axes.
+      const bars = visibleBars(chart);
+      if (!bars) return;
+      const from = list[bars.first].timestamp;
+      const to = list[bars.last].timestamp;
       this.visible = { from, to };
       this.cb.onVisibleRange(this.visible);
     }, 120);
+  }
+
+  /**
+   * Show the crosshair at the bar containing `time`, for a linked window (design/09 §2.3); null
+   * hides it. Reported with `linked`, so it isn't passed on again.
+   */
+  linkCrosshair(time: number | null): void {
+    const chart = this.chart;
+    if (!chart) return;
+    const list = chart.getDataList();
+    const i = time === null ? -1 : lowerBound(list, time + 1) - 1;
+    if (i < 0) {
+      chart.executeAction('onCrosshairChange', {});
+      this.cb.onHover(null, true);
+      return;
+    }
+    const x = (chart.convertToPixel({ dataIndex: i }, { paneId: CANDLE_PANE }) as { x?: number }).x;
+    chart.executeAction('onCrosshairChange', { x, paneId: CANDLE_PANE });
+    this.cb.onHover(this.toHover(list, i, list[i]), true);
   }
 
   scrollToLatest(): void {

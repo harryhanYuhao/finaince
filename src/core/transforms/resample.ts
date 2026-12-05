@@ -19,7 +19,7 @@ export interface ResampleResult {
 }
 
 /** Calendar bucket key of a bar for the target interval. */
-function calendarKey(t: number, target: Interval, session: SessionSpec): number {
+export function calendarKey(t: number, target: Interval, session: SessionSpec): number {
   const day = tradingDay(t, session);
   switch (target.unit) {
     case 'minute':

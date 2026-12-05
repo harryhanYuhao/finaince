@@ -24,7 +24,7 @@ import { cancelMeasure } from '../workspace/engineRef';
 import { useDatasets } from '@/state/datasets';
 import { useUi } from '@/state/ui';
 import { notify } from '@/state/messages';
-import { loadDatasetList, loadFromMassive, loadSample, resolveData } from '../data-import/actions';
+import { loadDatasetList, loadFromMassive, loadSample, resolveData, resolveSeriesData } from '../data-import/actions';
 
 const LAST_KEY = 'finaince.lastWorkspace';
 const AUTOSAVE_MS = 800;
@@ -116,15 +116,32 @@ export async function openDoc(doc: WorkspaceDoc, saved = true): Promise<void> {
   await flush();
   const win = doc.windows.find((w) => w.id === doc.activeWindowId) ?? doc.windows[0];
   useUi.getState().set({ dataProblem: null, settingsOpen: false });
-  // The previous workspace's window state goes; the chart window remounts under the new id.
+  // The previous workspace's window state goes (a window kept under the same id is reset).
   const windows = useWindows.getState();
-  cancelMeasure(windows.activeId);
-  windows.remove(windows.activeId);
-  if (windows.activeId !== win.id) dropHoverBus(windows.activeId);
-  windows.setActive(win.id);
+  const keep = new Set(doc.windows.map((w) => w.id));
+  for (const id of Object.keys(windows.byId)) {
+    cancelMeasure(id);
+    windows.remove(id);
+    if (!keep.has(id)) dropHoverBus(id);
+  }
+  useWindows.setState({ activeId: win.id, maximised: null });
   useWorkspace.getState().open(identity(doc, saved), { layout: doc.layout, windows: doc.windows, links: doc.links });
   if (saved) localStorage.setItem(LAST_KEY, doc.id);
+  // The active window's main series first: its problems show in the chart area.
   await resolveData(anchorOf(win)?.data ?? null);
+  // Then every other series of every window; a missing one leaves its chart working (design/09 §5).
+  const missing: string[] = [];
+  await Promise.all(
+    doc.windows.flatMap((w) =>
+      priceSeriesOf(w)
+        .filter((s) => w !== win || s !== anchorOf(w))
+        .map(async (s) => {
+          const err = await resolveSeriesData(w.id, s.id, s.data);
+          if (err) missing.push(err);
+        }),
+    ),
+  );
+  if (missing.length) notify('warn', `Some chart data couldn't be loaded: ${missing.join(' ')}`);
 }
 
 export async function openWorkspace(id: string): Promise<void> {

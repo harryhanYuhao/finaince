@@ -220,6 +220,18 @@ export interface ChartView {
   showGaps: boolean;
   displayZone: DisplayZone;
   grid: boolean;
+  /** Other price series (design/09 §5): in the first pane they are re-based with the anchor. */
+  compares: CompareView[];
+}
+
+export interface CompareView {
+  id: string;
+  data: DataRef | null;
+  datasetId: string | null;
+  color: ColorToken;
+  line: LineSettings;
+  /** Index of its pane in the window; 0 = with the anchor. */
+  paneIndex: number;
 }
 
 export function scaleModeOf(scale: PaneScale): ScaleMode {
@@ -236,6 +248,18 @@ export function chartView(w: WindowSpec): ChartView {
   const anchor = anchorOf(w) ?? newPriceSeries({ id: '' });
   const vol = volumeOf(w, anchor.id);
   const pane = paneOf(w, anchor.id);
+  const compares: CompareView[] = compareSeriesOf(w).map((s) => ({
+    id: s.id,
+    data: s.data,
+    datasetId: s.datasetId,
+    color: s.color,
+    line: s.line,
+    paneIndex: w.panes.findIndex((p) => p.series.includes(s)),
+  }));
+  // `auto` (design/09 §7.1): two or more price series in the pane share a percent axis. Log is not
+  // combined with re-based series yet.
+  const comparing = compares.some((c) => c.paneIndex === 0);
+  const scale: ScaleMode = !pane ? 'linear' : comparing ? (pane.scale.mode === 'indexed100' ? 'indexed100' : 'percent') : scaleModeOf(pane.scale);
   return {
     windowId: w.id,
     seriesId: anchor.id,
@@ -247,11 +271,12 @@ export function chartView(w: WindowSpec): ChartView {
     candle: anchor.candle,
     line: anchor.line,
     volume: vol ? (vol.log ? 'log' : 'linear') : 'off',
-    scale: pane ? scaleModeOf(pane.scale) : 'linear',
+    scale,
     timeFrame: w.timeFrame,
     showGaps: w.showGaps,
     displayZone: w.displayZone,
     grid: w.grid,
+    compares,
   };
 }
 
@@ -288,7 +313,7 @@ export function setVolume(w: WindowSpec, priceId: string, mode: VolumeMode): voi
   if (mode === 'off') {
     if (!vol) return;
     for (const p of w.panes) p.series = p.series.filter((s) => s.id !== vol.id);
-    w.panes = w.panes.filter((p) => p.series.length > 0);
+    dropEmptyPanes(w);
     return;
   }
   if (vol) {
@@ -308,4 +333,121 @@ export function setVolume(w: WindowSpec, priceId: string, mode: VolumeMode): voi
 export function setScale(w: WindowSpec, seriesId: string, mode: ScaleMode): void {
   const pane = paneOf(w, seriesId);
   if (pane) pane.scale = paneScaleFor(mode);
+}
+
+/**
+ * Move a series to another pane, or to a new pane at the bottom (design/09 §4). Panes left empty
+ * are removed. Refused (returns false) when the first pane would lose its last price series (it
+ * anchors the time axis) or when volume and price series would share a pane (volume has its own
+ * units).
+ */
+export function moveSeries(w: WindowSpec, seriesId: string, target: string | 'new'): boolean {
+  const from = paneOf(w, seriesId);
+  if (!from || from.id === target) return false;
+  const series = from.series.find((s) => s.id === seriesId)!;
+  const to = target === 'new' ? null : w.panes.find((p) => p.id === target);
+  if (target !== 'new' && !to) return false;
+  if (to && to.series.some((s) => (s.kind === 'price') !== (series.kind === 'price'))) return false;
+  if (from === w.panes[0] && series.kind === 'price' && !from.series.some((s) => s.kind === 'price' && s.id !== seriesId)) return false;
+  from.series = from.series.filter((s) => s.id !== seriesId);
+  const dest = to ?? { id: newId('p'), height: VOLUME_PANE_HEIGHT, collapsed: false, scale: series.kind === 'price' ? DEFAULT_PANE_SCALE : { mode: 'price', log: false }, series: [] };
+  dest.series.push(series);
+  if (!to) w.panes.push(dest);
+  // Drawings anchored to the series go with it (design/09 §8.2).
+  for (const a of w.annotations) if (a.seriesId === seriesId) a.paneId = dest.id;
+  dropEmptyPanes(w);
+  return true;
+}
+
+/** Set pane heights from measured sizes (any unit); stored as shares of the window, summing to 1. */
+export function setPaneHeights(w: WindowSpec, sizes: Record<string, number>): void {
+  const known = w.panes.filter((p) => (sizes[p.id] ?? 0) > 0);
+  if (known.length !== w.panes.length) return;
+  const total = known.reduce((a, p) => a + sizes[p.id], 0);
+  for (const p of w.panes) p.height = Math.round((sizes[p.id] / total) * 1000) / 1000;
+}
+
+/** Pane heights as shares summing to 1. */
+export function paneShares(w: WindowSpec): number[] {
+  const total = w.panes.reduce((a, p) => a + p.height, 0) || 1;
+  return w.panes.map((p) => p.height / total);
+}
+
+/** Colour tokens for added series, in order (design/09 §5.1). */
+export const SERIES_COLORS = ['accent.2', 'accent.3', 'accent.4', 'accent.5', 'accent.6'] as const;
+
+/** Compare series may be added up to this many per window (design/09 §5). */
+export const MAX_COMPARE = SERIES_COLORS.length;
+
+/** Price series other than the anchor. */
+export function compareSeriesOf(w: WindowSpec): PriceSeries[] {
+  const anchor = anchorOf(w);
+  return priceSeriesOf(w).filter((s) => s !== anchor);
+}
+
+/**
+ * Add a series to compare (design/09 §5): a line in the first pane, in the next unused colour.
+ * Returns null when the window already has the maximum.
+ */
+export function addCompareSeries(w: WindowSpec, data: DataRef | null, datasetId: string | null): PriceSeries | null {
+  const others = compareSeriesOf(w);
+  if (others.length >= MAX_COMPARE) return null;
+  const used = new Set(others.map((s) => s.color));
+  const color = SERIES_COLORS.find((c) => !used.has(c)) ?? SERIES_COLORS[0];
+  const series = newPriceSeries({ data, datasetId, display: 'line', color, line: { ...DEFAULT_LINE, style: 'line' } });
+  w.panes[0].series.push(series);
+  return series;
+}
+
+/** Remove a series and the volume that follows it; emptied panes go. The anchor can't be removed. */
+export function removeSeries(w: WindowSpec, seriesId: string): boolean {
+  const anchor = anchorOf(w);
+  if (!anchor || anchor.id === seriesId || !paneOf(w, seriesId)) return false;
+  for (const p of w.panes) p.series = p.series.filter((s) => s.id !== seriesId && !(s.kind === 'volume' && s.follows === seriesId));
+  w.annotations = w.annotations.filter((a) => a.seriesId !== seriesId);
+  dropEmptyPanes(w);
+  return true;
+}
+
+/** Remove panes left without series, and the drawings that were in them. */
+function dropEmptyPanes(w: WindowSpec): void {
+  w.panes = w.panes.filter((p) => p.series.length > 0);
+  const ids = new Set(w.panes.map((p) => p.id));
+  w.annotations = w.annotations.filter((a) => ids.has(a.paneId));
+}
+
+// ------------------------------------------------------------------------------- drawings
+
+export type AnnotationStyle = AnnotationSpec['style'];
+
+export const DEFAULT_ANNOTATION_STYLE: AnnotationStyle = { color: 'accent.1', width: 1, dash: 'solid' };
+
+/** Tools that take text (design/09 §8.1). */
+export function isTextTool(tool: AnnotationTool): boolean {
+  return tool === 'text' || tool === 'note';
+}
+
+/** The series a new drawing in a pane is anchored to: its first price series, if any (§8.2). */
+export function seriesForPane(w: WindowSpec, paneId: string): string | null {
+  return w.panes.find((p) => p.id === paneId)?.series.find((s) => s.kind === 'price')?.id ?? null;
+}
+
+export function addAnnotation(w: WindowSpec, a: Omit<AnnotationSpec, 'id' | 'seriesId'> & { id?: string }): AnnotationSpec | null {
+  if (!w.panes.some((p) => p.id === a.paneId)) return null;
+  const full: AnnotationSpec = { ...a, id: a.id ?? newId('a'), seriesId: a.tool === 'vline' ? null : seriesForPane(w, a.paneId) };
+  w.annotations.push(full);
+  return full;
+}
+
+export function updateAnnotation(w: WindowSpec, id: string, patch: Partial<Pick<AnnotationSpec, 'points' | 'style' | 'text' | 'locked'>>): boolean {
+  const a = w.annotations.find((x) => x.id === id);
+  if (!a) return false;
+  Object.assign(a, patch);
+  return true;
+}
+
+export function removeAnnotation(w: WindowSpec, id: string): boolean {
+  const n = w.annotations.length;
+  w.annotations = w.annotations.filter((a) => a.id !== id);
+  return w.annotations.length < n;
 }

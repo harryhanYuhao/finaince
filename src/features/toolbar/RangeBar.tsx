@@ -12,7 +12,7 @@ import { tradingDay } from '@/core/time/tradingDate';
 import { DAY, daysToCivil } from '@/core/time/tz';
 import type { Interval } from '@/core/model/types';
 import type { RangePreset, TimeFrame } from '@/core/model/spec';
-import { useActiveMeta } from '../workspace/hooks';
+import { useActiveMeta, useCompareMetas } from '../workspace/hooks';
 import { useDerivation } from '../workspace/useDerivation';
 import { useChartView, useWindowUi } from '../workspace/window';
 
@@ -257,6 +257,7 @@ export function IntervalPicker() {
   const meta = useActiveMeta();
   const spec = useChartView();
   const dspec = useDerivation();
+  const compareMetas = useCompareMetas();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -278,7 +279,10 @@ export function IntervalPicker() {
     setText('');
   };
 
-  const presets = presetTargets(meta.baseInterval);
+  // Only intervals every compared series can be built at (design/09 §6.2).
+  const others = compareMetas.filter((m): m is NonNullable<typeof m> => m !== null);
+  const blockedBy = (i: Interval) => others.find((m) => !checkTarget(m.baseInterval, i).ok) ?? null;
+  const presets = presetTargets(meta.baseInterval).filter((p) => !blockedBy(p));
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -322,6 +326,11 @@ export function IntervalPicker() {
             const v = checkTarget(meta.baseInterval, parsed);
             if (!v.ok) {
               setError(v.reason);
+              return;
+            }
+            const blocker = blockedBy(parsed);
+            if (blocker) {
+              setError(`${blocker.symbol} is compared, and its ${intervalLongLabel(blocker.baseInterval).toLowerCase()} data can't make that.`);
               return;
             }
             choose(parsed);
@@ -385,7 +394,11 @@ function ViewNote() {
   );
 }
 
-export function RangeBar() {
+/**
+ * Time frame, chart type and interval. `compact` (window headers, design/09 §3.1) puts the time
+ * frame in a menu and keeps everything on one line.
+ */
+export function RangeBar({ compact = false }: { compact?: boolean }) {
   const meta = useActiveMeta();
   const spec = useChartView();
   const dspec = useDerivation();
@@ -393,9 +406,8 @@ export function RangeBar() {
   const interval = dspec?.interval ?? meta.baseInterval;
   const activePreset = 'preset' in spec.timeFrame ? spec.timeFrame.preset : null;
 
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="group" aria-label="Time frame">
+  const presets = (
+    <div className={cx('flex min-w-0 items-center gap-0.5', compact ? 'flex-wrap' : 'overflow-x-auto')} role="group" aria-label="Time frame">
         {RANGE_PRESETS.map((p) => {
           const enabled = presetEnabled(p, meta, interval);
           return (
@@ -416,10 +428,10 @@ export function RangeBar() {
           );
         })}
         <CustomRange />
-      </div>
-      <ViewNote />
-      <div className="flex-1" />
-      <Segmented
+    </div>
+  );
+  const type = (
+    <Segmented
         label="Chart type"
         value={spec.chartType}
         onChange={(v) =>
@@ -449,6 +461,35 @@ export function RangeBar() {
           },
         ]}
       />
+  );
+
+  if (compact) {
+    return (
+      // Icon-only chart type: its text labels are hidden in a narrow header.
+      <div className="flex items-center gap-1.5 [&_.sm\:inline]:hidden">
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button variant="outline" size="sm" title="Time frame">
+              {activePreset === 'MAX' ? 'Max' : (activePreset ?? 'Custom')}
+              <ChevronDown className="size-[0.8125rem] text-muted" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-72">
+            {presets}
+          </PopoverContent>
+        </Popover>
+        {type}
+        <IntervalPicker />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {presets}
+      <ViewNote />
+      <div className="flex-1" />
+      {type}
       <IntervalPicker />
     </div>
   );

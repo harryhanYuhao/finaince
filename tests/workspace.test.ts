@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anchorOf, chartView, newPriceSeries, newWindow, setScale, setVolume, volumeOf, type WindowSpec } from '@/core/model/spec';
+import { anchorOf, chartView, moveSeries, newPriceSeries, newWindow, paneShares, setPaneHeights, setScale, setVolume, volumeOf, type WindowSpec } from '@/core/model/spec';
 import { DEFAULT_SPEC_V1, normaliseSpecV1, type ChartSpecV1 } from '@/core/model/legacy';
 import {
   HANDOFF_TTL_MS,
@@ -210,6 +210,37 @@ describe('window edits', () => {
     setVolume(w, id, 'off');
     expect(w.panes).toHaveLength(1);
     expect(chartView(w).volume).toBe('off');
+  });
+
+  it('move series between panes within the rules', () => {
+    const w = newWindow();
+    const price = anchorOf(w)!;
+    const vol = volumeOf(w, price.id)!;
+    const second = newPriceSeries({ id: 'second', display: 'line' });
+    w.panes[0].series.push(second);
+    expect(moveSeries(w, vol.id, w.panes[0].id)).toBe(false); // volume never shares a price pane
+    expect(moveSeries(w, second.id, w.panes[1].id)).toBe(false);
+    expect(moveSeries(w, second.id, 'nope')).toBe(false);
+    expect(moveSeries(w, second.id, 'new')).toBe(true);
+    expect(w.panes.map((p) => p.series.map((s) => s.id))).toEqual([[price.id], [vol.id], ['second']]);
+    expect(w.panes[2].scale).toEqual({ mode: 'auto', log: false });
+    expect(moveSeries(w, price.id, w.panes[2].id)).toBe(false); // the first pane keeps a price series
+    expect(moveSeries(w, second.id, w.panes[0].id)).toBe(true);
+    expect(w.panes).toHaveLength(2); // the emptied pane is removed
+    expect(anchorOf(w)!.id).toBe(price.id);
+    expect(moveSeries(w, price.id, w.panes[0].id)).toBe(false); // already there
+  });
+
+  it('store pane heights as shares', () => {
+    const w = newWindow();
+    const [a, b] = w.panes;
+    setPaneHeights(w, { [a.id]: 300, [b.id]: 100 });
+    expect(w.panes.map((p) => p.height)).toEqual([0.75, 0.25]);
+    setPaneHeights(w, { [a.id]: 300 }); // incomplete measurements are ignored
+    expect(w.panes.map((p) => p.height)).toEqual([0.75, 0.25]);
+    w.panes[0].height = 3;
+    w.panes[1].height = 1;
+    expect(paneShares(w)).toEqual([0.75, 0.25]);
   });
 
   it('set the scale of the series pane', () => {

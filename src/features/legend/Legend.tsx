@@ -11,6 +11,7 @@ import { Chip, cx } from '@/components/ui';
 import { useActiveMeta } from '../workspace/hooks';
 import { useChartView, useWindowHover, useWindowUi } from '../workspace/window';
 import { useDerivation } from '../workspace/useDerivation';
+import { CompareBar } from '../compare/CompareBar';
 
 function V({ k, v, className }: { k: string; v: string; className?: string }) {
   return (
@@ -78,6 +79,7 @@ export function Legend() {
         )}
         {spec.volume !== 'off' && meta.volumeKind === 'tick' && <Chip onClick={openSettings} title="Tick volume counts price updates, not traded shares">Tick vol{spec.volume === 'log' ? ' · log' : ''}</Chip>}
       </div>
+      <CompareBar bar={bar} />
       {bar && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md bg-bg/70 px-1 py-0.5 backdrop-blur-[2px]">
           <span className="font-medium">{formatBarTime(bar.time, meta, dspec.interval, spec.displayZone)}</span>

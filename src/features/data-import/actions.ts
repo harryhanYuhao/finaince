@@ -76,23 +76,29 @@ function summarise(meta: DatasetMeta): string {
 export interface LoadOptions {
   quiet?: boolean;
   mode?: 'replace' | 'bind';
+  /** Hand the loaded dataset to the caller instead of showing it as the chart's main series. */
+  onLoaded?: (meta: DatasetMeta) => void;
 }
 
 /** Returns the error message, or null on success (a mapping dialog also counts as handled). */
-async function runIngest(req: IngestRequest, { quiet = false, mode = 'replace' }: LoadOptions = {}): Promise<string | null> {
+async function runIngest(req: IngestRequest, { quiet = false, mode = 'replace', onLoaded }: LoadOptions = {}): Promise<string | null> {
   const ui = useUi.getState();
   useDatasets.getState().setStatus('loading');
   try {
     const res = await dataWorker().ingest(req);
     if (res.ok) {
       ui.set({ pendingMapping: null });
-      showDataset(res.meta, mode);
+      if (onLoaded) {
+        useDatasets.getState().setMeta(res.meta);
+        useDatasets.getState().setStatus(activeAnchor()?.datasetId ? 'ready' : 'idle');
+        onLoaded(res.meta);
+      } else showDataset(res.meta, mode);
       if (!quiet) notify('success', summarise(res.meta));
       return null;
     }
     if (res.kind === 'mapping') {
       useDatasets.getState().setStatus(activeAnchor()?.datasetId ? 'ready' : 'idle');
-      ui.set({ pendingMapping: { bytes: req.bytes, fileName: req.fileName, preview: res.preview } });
+      ui.set({ pendingMapping: { bytes: req.bytes, fileName: req.fileName, preview: res.preview, onLoaded } });
       return null;
     }
     useDatasets.getState().setStatus(activeAnchor()?.datasetId ? 'ready' : 'error', res.message);
@@ -178,7 +184,7 @@ export async function loadFromMassive(req: MassiveRequest, opts?: LoadOptions): 
 export async function confirmMapping(roles: ColumnRole[], volumeKind: ColumnMapping['volumeKind']): Promise<void> {
   const pending = useUi.getState().pendingMapping;
   if (!pending) return;
-  await runIngest({ bytes: pending.bytes, fileName: pending.fileName, roles, volumeKind });
+  await runIngest({ bytes: pending.bytes, fileName: pending.fileName, roles, volumeKind }, { onLoaded: pending.onLoaded });
 }
 
 export async function switchDataset(id: string): Promise<void> {
@@ -242,5 +248,30 @@ export async function loadDatasetList(): Promise<void> {
     useDatasets.getState().setMetas(await dataWorker().listCached());
   } catch {
     // The list is a convenience; the chart works without it.
+  }
+}
+
+/**
+ * Load the data a series other than the main one refers to and bind it (design/09 §5). Returns an
+ * error message or null; the chart keeps working without the series.
+ */
+export async function resolveSeriesData(windowId: string, seriesId: string, ref: DataRef | null): Promise<string | null> {
+  const bind = (meta: DatasetMeta) => {
+    useDatasets.getState().setMeta(meta);
+    useWorkspace.getState().bind(windowId, seriesId, meta.id);
+  };
+  if (!ref) return null;
+  switch (ref.kind) {
+    case 'local': {
+      const meta = await dataWorker().restore(ref.datasetId);
+      if (meta) bind(meta);
+      return meta ? null : `"${ref.label}" is no longer saved on this device.`;
+    }
+    case 'sample':
+      return loadSample({ quiet: true, onLoaded: bind });
+    case 'massive':
+      return loadFromMassive(ref, { quiet: true, onLoaded: bind });
+    case 'custom':
+      return 'Custom API sources are not available yet.';
   }
 }

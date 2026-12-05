@@ -49,7 +49,7 @@ type LayoutNode =
   | { kind: 'split'; dir: 'row' | 'column'; sizes: number[]; children: LayoutNode[] };  // sizes sum to 1
 ```
 
-- **Add window**: split the active window right or down; the new window copies the active window's time frame and interval and starts empty (data picker).
+- **Add window**: split the active window right or down. *As built (9.6):* the new window is a **copy** of the active one (data, compared series and settings) with its **crosshair linked** to it, since the common case is the same symbol at two intervals; change its symbol or interval in its header. Up to 4 windows.
 - **Close window**: its space goes to its neighbour; the last window can't be closed.
 - **Maximise**: one window temporarily fills the canvas (not saved).
 - **Minimum size**: about 320 × 200 px; dividers stop there.
@@ -70,7 +70,7 @@ Windows can be linked so that they follow each other:
 | Crosshair | Hovering one window shows the crosshair at the same time in the others |
 | Time range | Panning or zooming one window moves the others to the same visible range |
 
-A link group has a colour, shown as a dot in each member's header. By default new windows join no group. Linking time range across windows with different intervals is allowed: the time span is shared, not the bar count.
+A link group has a colour, shown as a dot in each member's header. Linking time range across windows with different intervals is allowed: the time span is shared, not the bar count. *As built (9.6):* one group per kind (crosshair, time range), toggled from each window's menu; a window split from another joins the crosshair group with it. A window that is following another's time range doesn't pass its own move on for 0.5 s, so linked windows can't echo each other. Several coloured groups can come later.
 
 ## 3. Windows
 
@@ -131,7 +131,8 @@ The worker builds one timeline per window:
 
 1. Each series is resampled to the window interval as today ([04](04-transforms-candle-and-line.md)), using the window's alignment.
 2. For daily and longer intervals, buckets are labelled by **trading date** in each series' own session, so the bar for "Monday" means Monday's session in every series. For intraday intervals, buckets are absolute times.
-3. The timeline is the **union** of all bucket times. A series with no bar at a time has **no value** there: its line connects across the hole (or breaks, if *show gaps* is on), and the crosshair legend shows "—". No value is ever filled in. This follows the rule that raw data is never silently changed.
+3. ~~The timeline is the **union** of all bucket times.~~ **As built (9.5): the timeline is the anchor's bars.** KLineChart's time axis comes from the main data stream, and it can't draw a bar without prices, so compare values are matched to the anchor's bars by bucket key: the calendar bucket of the trading date, in each series' own session, for daily and longer intervals; the absolute time bucket for intraday ones. A compare value at a time the anchor has no bar is left out. A series with no bar at an anchor bar has **no value** there: its line connects across the hole and the legend shows "—". No value is ever filled in. (Breaking the line when *show gaps* is on is not done yet.)
+4. Compare series are always bucketed by calendar, even when the anchor uses a rolling alignment; with rolling buckets the match is by the calendar bucket of each rolling bucket's first bar.
 
 ### 6.2 Intervals that don't fit every series
 
@@ -163,12 +164,12 @@ interface PaneScale {
 ```
 
 - **`auto`** (default): `price` when the pane has one price series, `percent` when it has two or more.
-- `log` combines with any mode (a log percent axis is the honest way to compare long histories).
+- `log` combines with any mode (a log percent axis is the honest way to compare long histories). *Not yet with re-based series (9.5):* while a pane compares series it shows percent or indexed 100, and linear/log are disabled in the settings.
 - A volume pane uses `price` mode (its own units).
 
 ### 7.2 Percent from where
 
-Percent is measured from the **first visible bar**: each series is 0 % at the left edge of the view, and the axis re-bases while panning and zooming. A series with no value at the first visible bar uses its first value inside the view.
+Percent is measured from the **first visible bar**: each series is 0 % at the left edge of the view, and the axis re-bases while panning and zooming. "First visible" means KLineChart's `realFrom`, not `from`, which includes off-screen bars (spike-notes 9.4). A series with no value at the first visible bar uses its first value inside the view.
 
 A fixed base date (`baseline: { mode: 'date', time }`) is a later option; the first-visible rule needs no setting and matches what users know from other tools.
 
@@ -176,7 +177,7 @@ A fixed base date (`baseline: { mode: 'date', time }`) is a later option; the fi
 
 - **Values at or below zero** in view (some yields, spreads, P&L series): percent change is undefined. The pane shows a message and offers to move that series to its own pane.
 - **Rates against prices** (gold against the 10-year yield): percent change of a yield is technically valid but misleading. The data model has no units yet, so v2 can't detect this; the series chip menu makes *Move to new pane* one click.
-- **A second price axis** (left and right axes in one pane) is not part of v2. KLineChart draws one y-axis per pane (to confirm in the spike, §11); a left axis would be custom drawing.
+- **A second price axis** (left and right axes in one pane) is not part of v2's first version, but the spike found that KLineChart 10.1 supports it natively (`createYAxis`, `yAxisId` on an indicator; spike-notes 9.4). A series chip option *Own axis* is a small later addition.
 
 ## 8. Drawing toolbar and annotations
 
@@ -209,6 +210,14 @@ interface AnnotationSpec {
 ```
 
 Values are stored in the anchored series' **own units**, not in axis units. When the pane shows percent, they are converted for display, so a drawing stays on the same prices when the axis switches between price and percent, and when the interval changes. Deleting a series deletes its drawings (one undo step).
+
+*As built (9.7):*
+- Drawings are KLineChart overlays under the drawing's id. In the price pane the values are the **anchor's prices**: the percent and indexed axes keep price units and only relabel them (spike 9.4), so no conversion is needed and a drawing stays on its prices when the scale changes (checked: same pixel as candles at that price under both). In a series' own pane the values are that series' units.
+- A drawing is anchored to the first price series of its pane (the anchor in the price pane); vertical lines to none. Drawings follow their series when it moves to another pane, and are removed with it or with their pane.
+- Picking a tool arms it in every window; the first click decides the window and pane, and the other windows are disarmed. One drawing per pick; Esc disarms.
+- Text and note are our own `fxText` overlay: a label, or a label on a coloured box (one line). The text is entered in a dialog; double-clicking edits it; empty text removes it.
+- Selecting a drawing (KLineChart's own selection) makes Delete remove it and the style button restyle it. The last style per tool and the magnet are preferences. Lock all and delete all act on the active window; hide all is per window and not saved.
+- Not yet: drawings anchored to a compare series in the price pane (they would have to move with its re-basing), several-line notes, and a phone layout for the toolbar (hidden below 768 px; measure stays in the top bar there).
 
 ## 9. Workspace format v2
 
@@ -295,11 +304,11 @@ Each step ships on its own and leaves the app working.
 |---|---|---|
 | 9.1 | **Per-window state**, still one window | `useUi` chart fields, `engineRef` and `hoverBus` are per window; `WindowContext` in place; no visible change; all tests pass |
 | 9.2 | **Format v2** and upgrade | Workspaces load, save, export and import as v2; v1 files and the pre-workspace key upgrade; window interval replaces candle interval / line step in the UI |
-| 9.3 | **Panes** | Pane heights draggable and saved; volume is a series; move series to a new pane |
-| 9.4 | **Spike** | Confirm: custom indicator draws several aligned lines with crosshair values; one y-axis per pane; percent re-base on scroll performs at 10k bars × 5 series. Findings in `spike-notes.md` |
-| 9.5 | **Compare** | `+ compare` adds a series; shared timeline in the worker (§6); `auto` percent axis; "—" for missing values; ≤ 0 message |
-| 9.6 | **Several windows** | Split tree, dividers, add / close / maximise, active window, tabs on phones, link groups |
-| 9.7 | **Drawings** | Left toolbar, tools of §8.1, saved annotations, percent-safe values |
+| 9.3 | **Panes** | Pane heights draggable and saved; volume is a series; move series to a new pane (the model operation; its menu comes with series chips in 9.5, since with one price series only volume could move and it can't share the price pane) |
+| 9.4 | **Spike** (done 2026-12-04, see spike-notes) | Confirm: custom indicator draws several aligned lines with crosshair values; one y-axis per pane; percent re-base on scroll performs at 10k bars × 5 series. Findings in `spike-notes.md` |
+| 9.5 | **Compare** (done 2026-12-05) | `+ compare` adds a series; shared timeline in the worker (§6); `auto` percent axis; "—" for missing values; ≤ 0 message. Added from data on this device, the sample or a file (Massive data appears once loaded); series chips move a series to its own pane or remove it |
+| 9.6 | **Several windows** (done 2026-12-05) | Split tree, dividers, add / close / maximise, active window, tabs on phones, link groups. Windows are positioned flat from the tree, so re-arranging never remounts a chart. Pointing into a window makes it active. With several windows each gets a one-line header (symbol, time frame menu, chart type, interval, window menu); the overview strip and the "bars shown" note are left out of window headers for now |
+| 9.7 | **Drawings** (done 2026-12-05) | Left toolbar, tools of §8.1, saved annotations, percent-safe values |
 
 9.1 carries the most risk: it touches every chart component without visible gain, so it gets its own review before 9.2 starts.
 

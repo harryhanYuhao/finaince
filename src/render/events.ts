@@ -12,6 +12,8 @@ export interface HoverBar {
   flags: number;
   /** Close of the previous bar, for change readouts. */
   prevClose: number | null;
+  /** Compare series at this bar, in `ChartView.compares` order (design/09 §5): value and % from the first bar on screen. */
+  compare: { value: number | null; pct: number | null }[];
 }
 
 type Listener<T> = (value: T) => void;

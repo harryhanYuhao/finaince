@@ -2,6 +2,7 @@
 
 import type { DatasetMeta, Interval, TimeRange } from '@/core/model/types';
 import type { ChartView, DerivationSpec, RangePreset, TimeFrame } from '@/core/model/spec';
+import { sameInterval } from '@/core/time/interval';
 import { checkTarget, intervalMs } from '@/core/time/interval';
 import { autoStep } from '@/core/transforms/autoStep';
 import { tradingDay } from '@/core/time/tradingDate';
@@ -93,6 +94,52 @@ export function resolveDerivation(spec: ChartView, meta: DatasetMeta, plotWidthP
     smoothing: spec.line.smoothing,
     smoothInLogSpace: spec.line.smoothInLogSpace,
   };
+}
+
+export interface WindowDerivation {
+  anchor: DerivationSpec;
+  /** One per `view.compares`; null when its data isn't loaded or can't be built at the interval. */
+  compares: (DerivationSpec | null)[];
+  /** The interval was raised above the anchor's own choice for a coarser compare series. */
+  raisedFor: string[];
+}
+
+/**
+ * Derivations of every series in a window at one interval (design/09 §6.2). The interval is the
+ * anchor's choice, raised to the source interval of a compare series that can't be built finer.
+ */
+export function resolveWindow(view: ChartView, meta: DatasetMeta, compareMetas: (DatasetMeta | null)[], plotWidthPx: number): WindowDerivation {
+  const own = resolveDerivation(view, meta, plotWidthPx);
+  let interval = own.interval;
+  const raisedFor: string[] = [];
+  for (let pass = 0; pass < compareMetas.length; pass++) {
+    let changed = false;
+    for (const m of compareMetas) {
+      if (!m || checkTarget(m.baseInterval, interval).ok) continue;
+      if (checkTarget(meta.baseInterval, m.baseInterval).ok && intervalMs(m.baseInterval) > intervalMs(interval)) {
+        interval = m.baseInterval;
+        if (!raisedFor.includes(m.id)) raisedFor.push(m.id);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const anchor = sameInterval(interval, own.interval) ? own : { ...own, interval };
+  const compares = view.compares.map((c, i): DerivationSpec | null => {
+    const m = compareMetas[i];
+    if (!m || !checkTarget(m.baseInterval, interval).ok) return null;
+    return {
+      datasetId: m.id,
+      kind: 'line',
+      interval,
+      // Calendar buckets, so they line up with the anchor's by date (design/09 §6.1).
+      alignment: 'calendar',
+      priceSource: c.line.priceSource,
+      smoothing: c.line.smoothing,
+      smoothInLogSpace: c.line.smoothInLogSpace,
+    };
+  });
+  return { anchor, compares, raisedFor };
 }
 
 /** Minimum slot widths (design/04 §1.1, §3.2). */

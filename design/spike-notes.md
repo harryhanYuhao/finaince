@@ -88,3 +88,17 @@ Throwaway page with 10,000 daily bars: anchor candles plus 4 compare series (one
 ### Follow-up in 9.5: edge bars
 
 Even `realFrom` counts a bar that is cut in half at the left edge (its centre off screen). Data reloads keep "the dates in view" by refitting them, so the cut bar was made room for each time and the view zoomed out by one bar per reload (measured: 56 → 57 → 58 … bars on each add or remove of a compare series; before the base fix it was 8 bars at a time). Bars now count as on screen only when their centre is (`visibleBars` in `register.ts`, `onScreenBars` with `centre`); the same rule is the base of re-based scales and the range of the stats, and the view stays put across reloads.
+
+## Code audit (2026-12-08)
+
+Defects found while adding tests for steps 9.1–9.7. Each has a regression test.
+
+| Area | Defect | Fix | Test |
+|---|---|---|---|
+| Import | Line and candle settings in a stored or imported workspace were merged into the defaults unchecked (v1 and v2). An unknown smoothing method crashed the legend; a Gaussian sigma of 10⁹ made the worker build an enormous kernel; widths, styles and price sources outside the allowed values got through | `core/model/validate.ts`: every field checked and clamped to the settings panel's ranges (Savitzky–Golay windows kept odd), for both formats | `validate.test.ts`, incl. property tests: any input parses without throwing, to valid settings, and re-parsing changes nothing |
+| Import | Custom time frames accepted month 13, day 40 (or 29 Feb in a non-leap year), negative or zero spans and any year | Month 1–12, a day that exists in that month, span 1–1000, years 1800–2200; otherwise the default | `validate.test.ts` |
+| Data | Removing a dataset from the device unbound it only from the active window's main series. Other windows and compared series kept the binding and the worker failed on every reload | `unbindDataset` unbinds every series bound to it, in every window and undo step | `windows.test.ts`; checked in the browser |
+| Layout | The "one window" preset closed windows one by one: several undo steps | One update, one undo step | `windows.test.ts` |
+| Links | A linked crosshair past the end of another window's data showed that window's last bar as if it covered the time | Hidden when the time is more than a bar past the last bar | — (engine; KLineChart needs a browser) |
+
+The re-basing helpers moved from `register.ts` to `render/klc/rebase.ts`, which imports only KLineChart's types, so they are tested in Node (`rebase.test.ts`). Property tests in `properties.test.ts` cover the layout tree under any sequence of splits, closes and divider drags, compare alignment (no invented values), on-screen bars and the shared interval.

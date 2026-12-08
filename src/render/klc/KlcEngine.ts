@@ -751,7 +751,9 @@ export class KlcEngine {
     const chart = this.chart;
     if (!chart) return;
     const list = chart.getDataList();
-    const i = time === null ? -1 : lowerBound(list, time + 1) - 1;
+    let i = time === null ? -1 : lowerBound(list, time + 1) - 1;
+    // Past this chart's last bar (by more than a bar): nothing of it covers that time.
+    if (i === list.length - 1 && i > 0 && time !== null && time - list[i].timestamp > list[i].timestamp - list[i - 1].timestamp) i = -1;
     if (i < 0) {
       chart.executeAction('onCrosshairChange', {});
       this.cb.onHover(null, true);

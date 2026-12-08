@@ -41,6 +41,8 @@ interface WorkspaceState {
   open: (current: OpenWorkspace, content: WorkspaceContent) => void;
   /** Bind a series to its loaded dataset without an undo step (the data reference is unchanged). */
   bind: (windowId: string, seriesId: string, datasetId: string | null) => void;
+  /** A dataset left this device: every series bound to it, in every window and undo step, is unbound. */
+  unbindDataset: (datasetId: string) => void;
   setCurrent: (patch: Partial<OpenWorkspace>) => void;
   undo: () => void;
   redo: () => void;
@@ -84,6 +86,14 @@ export const useWorkspace = create<WorkspaceState>()((set, get) => ({
         if (s && s.datasetId !== datasetId && (always || sameData(s.data, ref))) s.datasetId = datasetId;
       });
     set({ content: rebind(content, true), past: past.map((c) => rebind(c, false)), future: future.map((c) => rebind(c, false)) });
+  },
+  unbindDataset: (datasetId) => {
+    const unbind = (c: WorkspaceContent) =>
+      produce(c, (d) => {
+        for (const w of d.windows) for (const p of w.panes) for (const s of p.series) if (s.kind === 'price' && s.datasetId === datasetId) s.datasetId = null;
+      });
+    const { content, past, future } = get();
+    set({ content: unbind(content), past: past.map(unbind), future: future.map(unbind) });
   },
   setCurrent: (patch) => {
     const cur = get().current;

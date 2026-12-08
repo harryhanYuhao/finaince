@@ -16,12 +16,12 @@ import {
   type DataRef,
   type DisplayZone,
   type LineStyle,
-  type RangePreset,
   type ScaleMode,
   type TimeFrame,
   type VolumeMode,
   type WindowSpec,
 } from './spec';
+import { parseAlignment, parseCandleSettings, parseInterval, parseLineSettings, parseTimeFrame } from './validate';
 
 export interface ChartSpecV1 {
   version: 1;
@@ -66,8 +66,6 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const str = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length <= max;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-export const PRESETS: RangePreset[] = ['1M', '3M', '6M', 'YTD', '1Y', '5Y', '10Y', 'MAX'];
-const SPAN_UNITS = ['day', 'week', 'month', 'year'];
 const TIMESPANS = ['minute', 'hour', 'day', 'week'];
 
 export function parseDataRef(v: unknown): DataRef | null {
@@ -88,17 +86,6 @@ export function parseDataRef(v: unknown): DataRef | null {
   }
 }
 
-export function parseTimeFrame(v: unknown): TimeFrame {
-  if (isObj(v) && PRESETS.includes(v.preset as RangePreset)) return { preset: v.preset as RangePreset };
-  if (isObj(v) && isObj(v.start) && isObj(v.span) && num(v.start.year) && num(v.span.count) && SPAN_UNITS.includes(v.span.unit as string)) {
-    const start: { year: number; month?: number; day?: number } = { year: v.start.year };
-    if (num(v.start.month)) start.month = v.start.month;
-    if (num(v.start.day) && start.month) start.day = v.start.day;
-    return { start, span: { count: v.span.count, unit: v.span.unit as 'day' } };
-  }
-  return DEFAULT_SPEC_V1.timeFrame;
-}
-
 /** Defaults for anything missing; nested groups are merged so new fields get defaults. */
 export function normaliseSpecV1(raw: unknown): ChartSpecV1 {
   const p = isObj(raw) ? raw : {};
@@ -109,9 +96,13 @@ export function normaliseSpecV1(raw: unknown): ChartSpecV1 {
     datasetId: str(p.datasetId, 100) ? p.datasetId : null,
     data: parseDataRef(p.data),
     chartType: pick('chartType', oneOf('candle', 'line')),
-    timeFrame: parseTimeFrame(p.timeFrame),
-    candle: { ...DEFAULT_SPEC_V1.candle, ...(isObj(p.candle) ? p.candle : {}) },
-    line: { ...DEFAULT_SPEC_V1.line, ...(isObj(p.line) ? p.line : {}) },
+    timeFrame: parseTimeFrame(p.timeFrame, DEFAULT_SPEC_V1.timeFrame),
+    candle: {
+      ...parseCandleSettings(p.candle, DEFAULT_SPEC_V1.candle),
+      interval: parseInterval(isObj(p.candle) ? p.candle.interval : undefined, false) as Interval | 'base',
+      alignment: parseAlignment(isObj(p.candle) ? p.candle.alignment : undefined),
+    },
+    line: { ...parseLineSettings(p.line, DEFAULT_SPEC_V1.line), step: isObj(p.line) && p.line.step !== undefined ? parseInterval(p.line.step) : DEFAULT_SPEC_V1.line.step },
     volume: pick('volume', oneOf('off', 'linear', 'log')),
     scale: pick('scale', oneOf('linear', 'log', 'percent', 'indexed100')),
     showGaps: pick('showGaps', (v) => typeof v === 'boolean'),

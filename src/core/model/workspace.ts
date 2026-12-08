@@ -1,7 +1,7 @@
 // Saved chart-tool workspaces (design/08 §1, format v2 in design/09 §9): format, validation,
 // upgrades and data references.
 
-import type { DataOrigin, Interval } from './types';
+import type { DataOrigin } from './types';
 import {
   DEFAULT_CANDLE,
   DEFAULT_LINE,
@@ -21,7 +21,8 @@ import {
   type SeriesSpec,
   type WindowSpec,
 } from './spec';
-import { PRESETS, normaliseSpecV1, parseDataRef, parseTimeFrame, windowFromV1 } from './legacy';
+import { normaliseSpecV1, parseDataRef, windowFromV1 } from './legacy';
+import { PRESETS, parseAlignment, parseCandleSettings, parseInterval, parseLineSettings, parseTimeFrame } from './validate';
 
 export { newId, parseDataRef };
 
@@ -71,13 +72,6 @@ const bool = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean'
 const oneOf = <T extends string>(v: unknown, vals: readonly T[], fallback: T): T => (vals.includes(v as T) ? (v as T) : fallback);
 const id = (v: unknown, prefix: string): string => (str(v, 100) && v ? v : newId(prefix));
 
-const INTERVAL_UNITS = ['second', 'minute', 'hour', 'day', 'week', 'month', 'year'];
-
-function parseInterval(v: unknown): WindowSpec['interval'] {
-  if (v === 'base' || v === 'auto') return v;
-  if (isObj(v) && INTERVAL_UNITS.includes(v.unit as string) && num(v.count) && v.count >= 1) return { unit: v.unit as Interval['unit'], count: Math.floor(v.count) };
-  return 'base';
-}
 
 function parseScale(v: unknown, fallback: PaneScale): PaneScale {
   if (!isObj(v)) return fallback;
@@ -90,8 +84,8 @@ function parsePrice(v: Obj): PriceSeries {
     data: parseDataRef(v.data),
     datasetId: str(v.datasetId, 100) ? v.datasetId : null,
     display: oneOf(v.display, ['candle', 'line'] as const, 'candle'),
-    candle: { ...DEFAULT_CANDLE, ...(isObj(v.candle) ? v.candle : {}) },
-    line: { ...DEFAULT_LINE, ...(isObj(v.line) ? v.line : {}) },
+    candle: parseCandleSettings(v.candle, DEFAULT_CANDLE),
+    line: parseLineSettings(v.line, DEFAULT_LINE),
     color: str(v.color, 50) ? v.color : 'accent.1',
   });
 }
@@ -138,9 +132,9 @@ export function normaliseWindow(raw: unknown): WindowSpec {
   const kept = panes.filter((p) => p.series.length > 0);
   const w: WindowSpec = {
     id: base.id,
-    timeFrame: v.timeFrame === undefined ? base.timeFrame : parseTimeFrame(v.timeFrame),
+    timeFrame: parseTimeFrame(v.timeFrame, base.timeFrame),
     interval: parseInterval(v.interval),
-    alignment: oneOf(v.alignment, ['calendar', 'rollingFirst', 'rollingLast'] as const, base.alignment),
+    alignment: parseAlignment(v.alignment),
     displayZone: oneOf(v.displayZone, ['exchange', 'local', 'utc'] as const, base.displayZone),
     showGaps: bool(v.showGaps, base.showGaps),
     grid: bool(v.grid, base.grid),

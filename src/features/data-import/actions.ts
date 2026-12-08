@@ -196,9 +196,10 @@ export async function removeDataset(id: string): Promise<void> {
   await dataWorker().remove(id);
   useDatasets.getState().removeMeta(id);
   const anchor = activeAnchor();
+  // Every series using it loses its data, in every window (design/09 §5), not only the main one.
+  useWorkspace.getState().unbindDataset(id);
   if (anchor?.datasetId === id) {
-    // The open chart loses its data; it asks for the file again (design/08 §1.1).
-    bindAnchor(null);
+    // The open chart asks for the file again (design/08 §1.1).
     useUi.getState().set({ dataProblem: { ref: anchor.data, message: 'The data was removed from this device.' } });
     useDatasets.getState().setStatus('idle');
   }

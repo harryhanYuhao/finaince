@@ -78,7 +78,20 @@ export function applyPreset(preset: LayoutPreset): void {
   const src = windowSpec(active);
   if (!src) return;
   if (preset === 'single') {
-    for (const id of ids) if (id !== active) closeWindow(id);
+    if (ids.length === 1) return;
+    // One undo step for the whole change.
+    useWorkspace.getState().update((d) => {
+      d.windows = d.windows.filter((w) => w.id === active);
+      d.layout = { kind: 'window', windowId: active };
+      d.links = [];
+    });
+    const win = useWindows.getState();
+    for (const id of ids) {
+      if (id === active) continue;
+      win.remove(id);
+      dropHoverBus(id);
+    }
+    useWindows.setState({ maximised: null });
     return;
   }
   const copies = Array.from({ length: slots - ids.length }, () => copyWindow(src));

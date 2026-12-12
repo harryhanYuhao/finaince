@@ -12,6 +12,8 @@ The app never says "call `chart.addSeries`". It keeps a plain, serialisable **Ch
 
 ## 2. ChartSpec (stage 1, versioned)
 
+> **Superseded** by workspace format v2 ([09 §9](09-windows-panes-series.md)): windows, panes and series. How it is drawn now: [10](10-how-charts-work.md). Kept for the history and for the v1 upgrade (`core/model/legacy.ts`).
+
 ```ts
 interface ChartSpec {
   version: 1;

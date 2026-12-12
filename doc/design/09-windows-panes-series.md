@@ -1,6 +1,6 @@
 # 09 — Windows, panes and series
 
-Status: **Proposal**, 2026-12-04. Replaces the single-chart layout of the chart tool. Extends [05 §2](05-chart-spec-and-rendering.md) (pane and series list), [07 stage 3](07-roadmap-and-quality.md) (compare mode, multi-chart, drawings) and [08 §4](08-workspaces-and-symbol-pages.md) (multi-chart).
+Status: **Implemented** 2026-12-05 (steps 9.1–9.7, §11). Proposed 2026-12-04; choices made while building are marked *As built* below, and [10](10-how-charts-work.md) describes how it works now. Replaces the single-chart layout of the chart tool. Extends [05 §2](05-chart-spec-and-rendering.md) (pane and series list), [07 stage 3](07-roadmap-and-quality.md) (compare mode, multi-chart, drawings) and [08 §4](08-workspaces-and-symbol-pages.md) (multi-chart).
 
 ## 0. Terms
 

@@ -1,6 +1,6 @@
 # FinAInce — Stage 1 Design: Financial Chart Visualisation
 
-Status: **Draft for review**, revision 3 (2026-11-23): Next.js + KLineChart. Nothing is implemented yet.
+Status: revision 3 (2026-11-23): Next.js + KLineChart. Stage 1 is implemented (deviations in [spike-notes](spike-notes.md)). Since 2026-12-08 the chart tool also has several windows, panes, compared series and drawings: designed in [09](09-windows-panes-series.md), described as built in [10](10-how-charts-work.md).
 
 ## Scope
 
@@ -32,4 +32,5 @@ An interactive, good-looking stock chart for user-supplied data (first format: `
 6. [06-ui-ux.md](06-ui-ux.md): layout, settings drawer, visual identity, import flow, accessibility
 7. [07-roadmap-and-quality.md](07-roadmap-and-quality.md): milestones (incl. KLineChart spike), tests, performance budgets, licensing, open questions
 8. [08-workspaces-and-symbol-pages.md](08-workspaces-and-symbol-pages.md): saved chart-tool workspaces (format, data references, autosave, export/import, hand-off) and the planned symbol pages
-9. [09-windows-panes-series.md](09-windows-panes-series.md): proposed chart-tool layout: tiled windows, panes and series, compare on a percent axis, drawing toolbar, workspace format v2
+9. [09-windows-panes-series.md](09-windows-panes-series.md): design of the chart-tool layout: tiled windows, panes and series, compare on a percent axis, drawing toolbar, workspace format v2, build order
+10. [10-how-charts-work.md](10-how-charts-work.md): **how it works as built**: the model, windows and links, panes, compared series (one time axis, re-basing), drawings, where to find the code, known limits

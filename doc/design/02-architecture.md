@@ -97,91 +97,84 @@ Hover moves never go through React state per frame: the engine publishes the hov
 
 ## 4. Source tree
 
+As of 2026-12-08 (the stage-1 plan had a few more files; see [spike-notes](spike-notes.md) for what changed).
+
 ```
 finaince/
-├─ design/                        ← these documents
-├─ data/                          ← sample datasets (git-ignored if large)
-├─ public/
-│  └─ samples/US500_SB_1w_….csv   "Try with sample data" (fetched client-side)
+├─ doc/design/                    ← these documents
+├─ data/                          ← sample datasets
+├─ public/samples/                US 500 weekly sample (fetched client-side)
 ├─ src/
-│  ├─ app/                        NEXT.JS APP ROUTER (Server Components unless noted)
-│  │  ├─ layout.tsx               <html>, next/font (Inter), theme no-flash script, metadata
-│  │  ├─ globals.css              Tailwind entry + tokens import
-│  │  ├─ page.tsx                 Workspace route → <WorkspaceLoader/>
-│  │  ├─ WorkspaceLoader.tsx      'use client'; next/dynamic(() => import(Workspace), { ssr: false }) + skeleton
-│  │  ├─ credits/page.tsx         Licences and attributions (static)
-│  │  ├─ error.tsx, not-found.tsx
-│  │  └─ api/                     (stage 4) route handlers proxying the data program
+│  ├─ app/                        NEXT.JS APP ROUTER
+│  │  ├─ (site)/                  home, about, learn, search, credits (Server Components)
+│  │  ├─ chart/page.tsx           the chart tool → WorkspaceLoader ('use client', ssr: false)
+│  │  └─ api/massive/             route handler proxying Massive
 │  ├─ features/                   CLIENT ONLY
-│  │  ├─ workspace/               Workspace layout, ChartHost component
-│  │  ├─ toolbar/                 Symbol chip, chart type, interval picker, range buttons
-│  │  ├─ settings/                Settings drawer: candle, line, scale, appearance, data
-│  │  ├─ legend/                  OHLC/value legend + headline stats
-│  │  ├─ data-import/             Drop zone, import dialog, column mapping, IngestReport view
-│  │  └─ export/                  Export dialog (PNG, PDF, CSV of derived series)
-│  ├─ components/ui/              Our design-system primitives (Button, Segmented, Slider, Popover…)
-│  ├─ state/                      Zustand stores + selectors
-│  ├─ pipeline/                   derive(), memo cache, spec hashing
+│  │  ├─ workspace/               Workspace, LayoutView (windows), ChartWindow, ChartHost (one engine),
+│  │  │                           window context and hooks, windowActions, LayoutMenu, shortcuts
+│  │  ├─ workspaces/              saved workspaces: open, autosave, export/import, menu
+│  │  ├─ toolbar/                 top bar, headline, RangeBar (time frame, chart type, interval)
+│  │  ├─ legend/                  legend chips and values, stats strip
+│  │  ├─ compare/                 + Compare, series chips, compare actions
+│  │  ├─ drawing/                 drawing toolbar, text dialog, drawing actions
+│  │  ├─ settings/, data-import/, export/, messages/
+│  ├─ components/ui/              design-system primitives (Button, Segmented, Popover, Dialog…)
+│  ├─ state/                      Zustand stores (§5)
+│  ├─ pipeline/                   derive() with memo cache, compare alignment, paging; resolve()
 │  ├─ core/                       PURE TS (no DOM, no React, no Next)
-│  │  ├─ model/                   types: Bar, BarSeries, Interval, Dataset, Precision, Session
-│  │  ├─ time/                    tz conversion, calendar bucketing, interval arithmetic
-│  │  ├─ ingest/                  adapters/{csv-ohlcv, csv-close, json}, sniff, validate, normalise
-│  │  ├─ transforms/              resample, priceSource, smoothing/*, autoStep, slice
-│  │  ├─ stats/                   change, returns, extremes, volatility
-│  │  └─ indicators/              registry + definitions (stage 2+)
+│  │  ├─ model/                   types, spec (windows/panes/series/drawings), layout, workspace
+│  │  │                           format and upgrade (workspace, legacy), validation of stored settings
+│  │  ├─ time/, ingest/, transforms/, stats/
 │  ├─ render/
-│  │  ├─ engine.ts                ChartEngine interface
-│  │  └─ klc/
-│  │     ├─ register.ts           one-time registerIndicator / registerOverlay / registerYAxis / registerLocale
-│  │     ├─ KlcEngine.ts          ChartEngine implementation (init / dispose / setPeriod / setStyles …)
-│  │     ├─ dataLoader.ts         DataLoader bridging getBars → worker.derive (paging, generation ids)
-│  │     ├─ indicators/           FX_LINE (smoothed + raw ghost renderer), FX_VOL (volume, no MA lines)
-│  │     ├─ overlays/             gapMarker, incompleteOutline, measure (stage 3: drawing tools)
-│  │     ├─ yAxes/                indexed100
-│  │     ├─ styles.ts             design tokens → KLineChart Styles (light/dark/print), candle bar callback
-│  │     └─ format.ts             trading-date & number formatters (setFormatter)
-│  ├─ workers/                    data.worker.ts, worker client
-│  ├─ platform/                   storage, files, export, urlState
-│  └─ styles/                     tokens.css
-├─ tests/
-│  ├─ fixtures/                   small hand-crafted CSVs + golden outputs
-│  └─ e2e/                        Playwright specs + screenshot baselines
-├─ next.config.ts
-├─ vitest.config.ts
-├─ playwright.config.ts
-└─ package.json
+│  │  ├─ events.ts, format.ts, theme.ts
+│  │  └─ klc/                     the only folder that imports 'klinecharts'
+│  │     ├─ KlcEngine.ts          one chart window: data loading, panes, compare, drawings, links
+│  │     ├─ register.ts           custom indicators (FX_LINE, FX_COMPARE, FX_SERIES), overlays
+│  │     │                        (gap, measure, fxText) and y-axes (fxPercent, indexed100)
+│  │     ├─ rebase.ts, onScreen.ts  bars on screen and re-basing (type-only imports; unit-tested)
+│  │     ├─ styles.ts, miniChart.ts
+│  ├─ workers/                    data.worker.ts (Comlink), its API and client
+│  ├─ platform/                   IndexedDB dataset and workspace stores, export
+│  ├─ sources/, server/, site/    data sources, server-side Massive client, site components
+├─ tests/                         Vitest unit and property tests (fast-check)
+└─ vitest.config.ts, next.config.ts, package.json
 ```
 
 ## 5. State stores
 
 | Store | Contents | Persisted |
 |---|---|---|
-| `datasetsStore` | `Record<DatasetId, DatasetMeta>` plus load status. The heavy arrays live in the worker and IndexedDB, not in React state | IndexedDB |
-| `workspaceStore` | The active `ChartSpec` (one per chart; one chart in stage 1), undo/redo history of spec changes | localStorage (last session), and as `.finaince.json` layout files on explicit save |
-| `uiStore` | Open panels, hovered bar index, drag state, toasts | No |
-| `prefsStore` | Theme, locale, number format, default timezone, up/down colour convention (green-up or red-up for East Asian markets) | localStorage |
+| `datasets` | `Record<DatasetId, DatasetMeta>` plus load status. Bars live in the worker and IndexedDB, not in React state | Datasets in IndexedDB |
+| `workspace` | The open workspace's windows, layout and links ([10 §1](10-how-charts-work.md)) with one undo history; its name and id | As workspace documents in IndexedDB (autosave), and as `.finaince.json` on export |
+| `windows` | Per window and not saved: visible range, stats, last bar, loading, measuring, compare issues, size, drawings hidden; the active and maximised window | No |
+| `drawing` | Armed drawing tool, selected drawing, text being edited | No |
+| `ui`, `messages` | Dialogs and panels; notifications | No |
+| `prefs` | Theme, interface size, up/down colours, last style per drawing tool, magnet | localStorage |
 
-**Undo/redo** applies to `ChartSpec` changes only (interval, smoothing, styles, and later annotations). Because the spec is a plain serialisable object, this is a bounded stack of snapshots (or immer patches).
+**Undo/redo** covers every change to the workspace model: settings, series, panes, layout, links and drawings. Each step is a snapshot (immer structural sharing keeps them cheap); 100 steps are kept and rapid changes in one group (slider and divider drags) form one step.
 
 ## 6. Worker boundary
 
 ```ts
-// src/workers/data.worker.ts (Comlink-exposed API)
+// src/workers/api.ts (Comlink-exposed)
 interface DataWorkerApi {
-  ingest(file: File | ArrayBuffer, hint?: IngestHint): Promise<{ meta: DatasetMeta; report: IngestReport }>;
-  loadCached(id: DatasetId): Promise<DatasetMeta | null>;
-  derive(id: DatasetId, spec: DerivationSpec, page: PageRequest): Promise<RenderPage>;  // transfers typed arrays
-  statsFor(id: DatasetId, spec: DerivationSpec, range: TimeRange): Promise<RangeStats>;
-  exportCsv(id: DatasetId, spec: DerivationSpec): Promise<Blob>;
-  evict(id: DatasetId): void;
+  ingest(req: IngestRequest): Promise<IngestResult>;          // parse, validate, cache in IndexedDB
+  restore(id: string): Promise<DatasetMeta | null>;           // load a cached dataset into memory
+  listCached(): Promise<DatasetMeta[]>;
+  remove(id: string): Promise<void>;
+  page(spec: DerivationSpec, endBefore: number | null, maxBars: number, compare?: DerivationSpec[]): Promise<RenderPage>;
+  rangeInfo(spec: DerivationSpec, from: number, to: number): Promise<RangeInfo>;
+  stats(spec: DerivationSpec, from: number, to: number): Promise<RangeStats | null>;
+  exportCsv(spec: DerivationSpec): Promise<string>;
+  overview(spec: DerivationSpec, buckets: number): Promise<Overview>;
 }
 ```
 
-- The worker owns the canonical `BarSeries` for each loaded dataset, so they are not copied back and forth.
-- `PageRequest = { endBefore: number | null; maxBars: number }`. `null` means "the newest page". KLineChart's `init` load maps to `endBefore: null`, `forward` (older data in KLineChart v10) to `endBefore: oldestLoadedTimestamp`. Default page size: everything up to 20k bars, otherwise 5k bars per page.
-- `derive` results are memoised in the worker (LRU, keyed by `datasetId + stableHash(spec subset)`), which makes toggling between intervals instant.
-- Requests are cancellable: each new `derive` for the same chart supersedes the previous one (generation counter), so dragging a smoothing slider never queues stale work.
-- For small datasets (< ~20k bars) the round trip is a few milliseconds and not noticeable. A synchronous main-thread fallback is kept for tests.
+- The worker owns the canonical `BarSeries` of each loaded dataset, so they are not copied back and forth.
+- `endBefore: null` means "the newest page" (KLineChart's `init` load); KLineChart v10's `forward` asks for older data and maps to `endBefore: oldestLoadedTimestamp`. Up to 20k bars in the first page, then 5k per page.
+- `page` also returns, for each `compare` derivation, that series' values at the page's bars (NaN where it has none): see [10 §4.1](10-how-charts-work.md).
+- Derived series are memoised in the worker (LRU of 16, keyed by `derivationKey`), as are compare lookups, which makes switching intervals and windows on the same data instant.
+- The engine discards pages from a superseded load (generation counter), so dragging a smoothing slider never shows stale data.
 
 ## 7. Error handling
 
@@ -193,6 +186,8 @@ interface DataWorkerApi {
 | Worker crash | Error boundary toast, worker restarted, datasets reloaded from IndexedDB |
 
 ## 8. Extension seams for later stages
+
+> Annotations, compare mode and multi-chart layouts are built (2026-12-08): see [10](10-how-charts-work.md). The table below is the stage-1 plan.
 
 | Planned feature (README) | Seam provided in stage 1 |
 |---|---|
